@@ -627,6 +627,9 @@
     "Event",
     "EventRecurrence"
   ],
+  "canvas_sdk.effects.care_team": [
+    "CareTeamEffect"
+  ],
   "canvas_sdk.effects.ccda": [
     "CreateCCDA",
     "DocumentType"
