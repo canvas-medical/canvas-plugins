@@ -30,13 +30,29 @@ class CareTeamEffect(Model):
     patient_id: UUID | str
 
     def add_member(self, staff_id: UUID | str, role_id: int, lead: bool = False) -> Effect:
-        """Add a staff member to the patient's care team with the given role."""
+        """Add a staff member to the patient's care team with the given role.
+
+        Args:
+            staff_id (UUID | str): The staff member's id.
+            role_id (int): The care team role's `dbid`; the role must be active.
+            lead (bool): Whether the member becomes the care team lead, replacing the current one.
+
+        Returns:
+            Effect: The effect that adds the member.
+        """
         return _AddCareTeamMember(
             patient_id=self.patient_id, staff_id=staff_id, role_id=role_id, lead=lead
         ).apply()
 
     def deactivate_member(self, staff_id: UUID | str) -> Effect:
-        """Deactivate a staff member on the patient's care team."""
+        """Deactivate a staff member on the patient's care team.
+
+        Args:
+            staff_id (UUID | str): The id of a staff member with an active membership.
+
+        Returns:
+            Effect: The effect that deactivates the member.
+        """
         return _DeactivateCareTeamMember(patient_id=self.patient_id, staff_id=staff_id).apply()
 
 
