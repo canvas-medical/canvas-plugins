@@ -19,7 +19,7 @@ class CareTeamEffect(Model):
         patient_id (UUID | str): The unique identifier of the patient whose care team is changed.
 
     Example:
-        role = CareTeamRole.objects.get(code="223366009", system="http://snomed.info/sct")
+        role = CareTeamRole.objects.get(code="446050000", system="http://snomed.info/sct")
         effect = CareTeamEffect(patient_id="5350cd20de8a470aa570a852859ac87e").add_member(
             staff_id="4150cd20de8a470aa570a852859ac87e",
             role_id=role.dbid,
