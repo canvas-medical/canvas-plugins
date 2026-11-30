@@ -103,6 +103,17 @@ jobs:
           GH_TOKEN: ${{ secrets.CANVAS_REMOTE_WORKFLOW_DISPATCH_TOKEN }}
         run: gh workflow run mirror-canvas-plugins.yml --repo canvas-medical/canvas --ref develop
 
+      # Have Studio open a pull request raising the canvas CLI its server image installs to this
+      # release. Studio's own daily check of PyPI is the backstop, so a failed dispatch doesn't
+      # fail the release.
+      - name: Dispatch Studio's canvas CLI bump
+        if: ${{ !inputs.publish-tag && !inputs.dry-run && steps.release.outputs.released == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.STUDIO_WORKFLOW_DISPATCH_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: gh workflow run bump-canvas-cli.yml --repo canvas-medical/studio --ref development -f version="$VERSION"
+
       - name: Publish distributions to the GitHub Release (re-publish)
         if: ${{ inputs.publish-tag && !inputs.dry-run }}
         env:
