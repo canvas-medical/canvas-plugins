@@ -1,6 +1,7 @@
 from typing import Any
 from uuid import UUID
 
+from pydantic import field_validator
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.base import Model
@@ -44,6 +45,19 @@ class _CareTeamMemberBase(_BaseEffect):
 
     patient_id: UUID | str
     staff_id: UUID | str
+
+    @field_validator("patient_id", "staff_id", mode="before")
+    @classmethod
+    def _normalize_id(cls, value: UUID | str) -> str:
+        """Convert a UUID to its 32-character undashed key, leaving string ids unchanged.
+
+        Args:
+            value (UUID | str): The patient or staff id as given by the caller.
+
+        Returns:
+            str: The undashed key for a UUID, otherwise the original string.
+        """
+        return value.hex if isinstance(value, UUID) else value
 
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
