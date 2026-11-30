@@ -175,6 +175,7 @@ from .organizational_entity import OrganizationalEntityFactory
 from .patient import (
     PatientAddressFactory,
     PatientContactPersonFactory,
+    PatientContactPointFactory,
     PatientFacilityAddressFactory,
     PatientFactory,
     PatientKnownLocationFactory,
@@ -458,6 +459,7 @@ __all__ = (
     "PatientAdministrativeDocumentFactory",
     "PatientChartDocumentFactory",
     "PatientContactPersonFactory",
+    "PatientContactPointFactory",
     "PatientFacilityAddressFactory",
     "PatientFactory",
     "PatientGroupFactory",
