@@ -441,6 +441,8 @@ class EffectType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     CREATE_PATIENT_IDENTIFICATION_CARD: _ClassVar[EffectType]
     UPDATE_PATIENT_IDENTIFICATION_CARD: _ClassVar[EffectType]
     DELETE_PATIENT_IDENTIFICATION_CARD: _ClassVar[EffectType]
+    CARE_TEAM__ADD_MEMBER: _ClassVar[EffectType]
+    CARE_TEAM__DEACTIVATE_MEMBER: _ClassVar[EffectType]
     HOMEPAGE_CONFIGURATION: _ClassVar[EffectType]
     HTTP_REQUEST: _ClassVar[EffectType]
     RUN_AGENT: _ClassVar[EffectType]
@@ -893,6 +895,8 @@ REORDER_COVERAGE: EffectType
 CREATE_PATIENT_IDENTIFICATION_CARD: EffectType
 UPDATE_PATIENT_IDENTIFICATION_CARD: EffectType
 DELETE_PATIENT_IDENTIFICATION_CARD: EffectType
+CARE_TEAM__ADD_MEMBER: EffectType
+CARE_TEAM__DEACTIVATE_MEMBER: EffectType
 HOMEPAGE_CONFIGURATION: EffectType
 HTTP_REQUEST: EffectType
 RUN_AGENT: EffectType
