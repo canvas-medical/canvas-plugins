@@ -192,3 +192,24 @@ def test_notification_rejects_empty_or_unknown_channels() -> None:
     )
     with pytest.raises(ValidationError):
         SendPatientNotification(patient_id=patient.id, body="hi", channels=["fax"])  # type: ignore[list-item]
+
+
+@pytest.mark.django_db
+def test_notification_rejects_duplicate_channels() -> None:
+    """A channel may appear only once in channels."""
+    patient = _patient()
+    PatientContactPointFactory.create(patient=patient)
+
+    assert "Duplicate channel: text" in _errors(
+        SendPatientNotification(patient_id=patient.id, body="hi", channels=["text", "text"])
+    )
+
+
+@pytest.mark.django_db
+def test_notification_empty_channels_reports_only_no_channels() -> None:
+    """Empty channels reports that no channel was requested, not an eligibility error."""
+    patient = _patient()
+
+    errors = _errors(SendPatientNotification(patient_id=patient.id, body="hi", channels=[]))
+    assert "No channels requested" in errors
+    assert "no eligible contact point" not in errors

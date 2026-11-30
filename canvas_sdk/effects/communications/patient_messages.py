@@ -44,6 +44,8 @@ class _SendPatientMessageEffect(_BaseEffect):
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
         errors.extend(self._content_errors())
+        if not self._channels():
+            return errors
 
         patient = Patient.objects.filter(id=self.patient_id).values("active", "deceased").first()
         if patient is None:
@@ -144,13 +146,19 @@ class SendPatientNotification(_SendPatientMessageEffect):
     def _content_errors(self) -> list[InitErrorDetails]:
         if not self.channels:
             return [self._create_error_detail("value", "No channels requested", self.channels)]
+        errors = [
+            self._create_error_detail("value", f"Duplicate channel: {channel}", self.channels)
+            for channel in sorted(set(self.channels))
+            if self.channels.count(channel) > 1
+        ]
         required = {"text": ("body",), "email": ("subject", "html_content")}
-        return [
+        errors.extend(
             self._create_error_detail("value", f"{name} is required for {channel}", None)
-            for channel in self.channels
+            for channel in dict.fromkeys(self.channels)
             for name in required[channel]
             if not (getattr(self, name) or "").strip()
-        ]
+        )
+        return errors
 
     @property
     def values(self) -> dict[str, Any]:
