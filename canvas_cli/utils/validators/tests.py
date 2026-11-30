@@ -196,11 +196,7 @@ LISTING: dict[str, Any] = {
     "setup_instructions": "setup_instructions.md",
     "setup_guide": "setup_guide.md",
     "icon": "assets/icon.png",
-    "video": {
-        "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
-        "poster": "assets/video-poster.png",
-        "caption": "Drafting a note",
-    },
+    "video": {"library": "chart-chat", "caption": "Drafting a note"},
     "release_notes": {"kind": "fix", "title": "Cache transcripts", "body": "Cheaper."},
 }
 
@@ -214,9 +210,7 @@ MINIMAL: dict[str, Any] = {
     "surfaces": ["Background"],
 }
 AGENT: dict[str, Any] = LISTING["agent"]
-VIDEO: dict[str, Any] = {"url": "https://youtu.be/dQw4w9WgXcQ", "poster": "assets/poster.png"}
-MP4: dict[str, Any] = {"sha256": "6b64b25f1397bc44e0a4f9d16a30a95e51861f7c1b88c69a4b89b7257404198b"}
-MP4_VIDEO: dict[str, Any] = {**MP4, "poster": "assets/poster.png"}
+VIDEO: dict[str, Any] = {"library": "chart-chat"}
 
 ACCEPTED = {
     "full": LISTING,
@@ -230,17 +224,9 @@ ACCEPTED = {
         **MINIMAL,
         "vendors": [{"name": "Nabla", "relationship": "canvas_managed", "additional_fees": False}],
     },
-    "video-watch-url": {
-        **MINIMAL,
-        "video": {**VIDEO, "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s"},
-    },
-    "video-short-link": {**MINIMAL, "video": {**VIDEO, "url": "https://youtu.be/dQw4w9WgXcQ?si=x"}},
-    "video-embed-url": {
-        **MINIMAL,
-        "video": {**VIDEO, "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"},
-    },
     "video-without-caption": {**MINIMAL, "video": VIDEO},
-    "video-sha256": {**MINIMAL, "video": {**MP4_VIDEO, "caption": "Drafting a note"}},
+    "video-library": {**MINIMAL, "video": {**VIDEO, "caption": "Drafting a note"}},
+    "video-library-one-word": {**MINIMAL, "video": {"library": "intro"}},
     "maintainer-publisher": {**MINIMAL, "maintainer": "publisher"},
     "maintainer-installer": {**MINIMAL, "maintainer": "installer"},
 }
@@ -287,47 +273,26 @@ REFUSED = {
     "icon-uppercase": {**MINIMAL, "icon": "icon.PNG"},
     "null-icon": {**MINIMAL, "icon": None},
     "null-video": {**MINIMAL, "video": None},
-    "video-no-url": {**MINIMAL, "video": {"poster": "assets/poster.png"}},
-    "video-no-poster": {**MINIMAL, "video": {"url": VIDEO["url"]}},
-    "video-poster-escapes": {**MINIMAL, "video": {**VIDEO, "poster": "../poster.png"}},
-    "video-poster-not-an-image": {**MINIMAL, "video": {**VIDEO, "poster": "poster.gif"}},
-    "video-not-youtube": {**MINIMAL, "video": {**VIDEO, "url": "https://vimeo.com/76979871"}},
-    "video-http": {**MINIMAL, "video": {**VIDEO, "url": "http://youtu.be/dQw4w9WgXcQ"}},
-    "video-short-id": {**MINIMAL, "video": {**VIDEO, "url": "https://youtu.be/dQw4w9WgXc"}},
-    "video-long-id": {**MINIMAL, "video": {**VIDEO, "url": "https://youtu.be/dQw4w9WgXcQQ"}},
-    "video-shorts": {
-        **MINIMAL,
-        "video": {**VIDEO, "url": "https://www.youtube.com/shorts/dQw4w9WgXcQ"},
-    },
-    "video-lookalike-host": {
-        **MINIMAL,
-        "video": {**VIDEO, "url": "https://youtu.be.example.com/dQw4w9WgXcQ"},
-    },
+    "video-no-library": {**MINIMAL, "video": {"caption": "Drafting a note"}},
+    "video-youtube-url": {**MINIMAL, "video": {"url": "https://youtu.be/dQw4w9WgXcQ"}},
+    "video-sha256": {**MINIMAL, "video": {"sha256": "ab" * 32}},
+    "video-poster": {**MINIMAL, "video": {**VIDEO, "poster": "assets/poster.png"}},
     "video-extra-field": {**MINIMAL, "video": {**VIDEO, "autoplay": True}},
-    "video-url-and-sha256": {**MINIMAL, "video": {**VIDEO, **MP4}},
-    "video-sha256-uppercase": {
+    "video-library-uppercase": {**MINIMAL, "video": {"library": "Chart-Chat"}},
+    "video-library-path": {**MINIMAL, "video": {"library": "chart-chat/video.mp4"}},
+    "video-library-url": {
         **MINIMAL,
-        "video": {**MP4_VIDEO, "sha256": MP4["sha256"].upper()},
+        "video": {"library": "https://videos.canvasmedical.com/chart-chat/video.mp4"},
     },
-    "video-sha256-short": {**MINIMAL, "video": {**MP4_VIDEO, "sha256": MP4["sha256"][:63]}},
-    "video-sha256-trailing-newline": {
-        **MINIMAL,
-        "video": {**MP4_VIDEO, "sha256": MP4["sha256"] + "\n"},
-    },
-    "video-sha256-number": {**MINIMAL, "video": {**MP4_VIDEO, "sha256": 42}},
-    "video-sha256-no-poster": {**MINIMAL, "video": MP4},
+    "video-library-double-hyphen": {**MINIMAL, "video": {"library": "chart--chat"}},
+    "video-library-trailing-hyphen": {**MINIMAL, "video": {"library": "chart-chat-"}},
+    "video-library-trailing-newline": {**MINIMAL, "video": {"library": "chart-chat\n"}},
+    "video-library-too-long": {**MINIMAL, "video": {"library": "a" * 65}},
+    "video-library-number": {**MINIMAL, "video": {"library": 42}},
     "unknown-maintainer": {**MINIMAL, "maintainer": "canvas"},
     "null-maintainer": {**MINIMAL, "maintainer": None},
     "video-long-caption": {**MINIMAL, "video": {**VIDEO, "caption": "x" * 41}},
     "video-list": {**MINIMAL, "video": [VIDEO]},
-    "video-playlist-embed": {
-        **MINIMAL,
-        "video": {**VIDEO, "url": "https://www.youtube.com/embed/videoseries?list=PL0123456789"},
-    },
-    "video-live-stream-embed": {
-        **MINIMAL,
-        "video": {**VIDEO, "url": "https://www.youtube.com/embed/live_stream?channel=UC0123"},
-    },
     "integration-block": {**MINIMAL, "integration": {"unit": "visits"}},
     "empty-pricing": {**MINIMAL, "pricing": []},
     "null-pricing": {**MINIMAL, "pricing": None},
