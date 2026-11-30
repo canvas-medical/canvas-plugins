@@ -1067,13 +1067,17 @@
     "StaffMetadata"
   ],
   "canvas_sdk.effects.surescripts": [
+    "FormularyMedication",
     "SendSurescriptsBenefitsRequestEffect",
     "SendSurescriptsEligibilityRequestEffect",
+    "SendSurescriptsFormularyRequestEffect",
     "SendSurescriptsMedicationHistoryRequestEffect"
   ],
   "canvas_sdk.effects.surescripts.surescripts_messages": [
+    "FormularyMedication",
     "SendSurescriptsBenefitsRequestEffect",
     "SendSurescriptsEligibilityRequestEffect",
+    "SendSurescriptsFormularyRequestEffect",
     "SendSurescriptsMedicationHistoryRequestEffect"
   ],
   "canvas_sdk.effects.task": [
@@ -1127,15 +1131,21 @@
   "canvas_sdk.events.surescripts": [
     "BenefitCoverage",
     "EligibilityPlan",
+    "FormularyCoverage",
+    "FormularyMedicationCoverage",
     "SurescriptsBenefitsResponse",
     "SurescriptsEligibilityResponse",
+    "SurescriptsFormularyResponse",
     "TherapeuticAlternative"
   ],
   "canvas_sdk.events.surescripts.surescripts_messages": [
     "BenefitCoverage",
     "EligibilityPlan",
+    "FormularyCoverage",
+    "FormularyMedicationCoverage",
     "SurescriptsBenefitsResponse",
     "SurescriptsEligibilityResponse",
+    "SurescriptsFormularyResponse",
     "TherapeuticAlternative"
   ],
   "canvas_sdk.handlers": [

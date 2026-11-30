@@ -1,8 +1,10 @@
 from canvas_sdk.events.surescripts.surescripts_messages import (
     BenefitCoverage,
     EligibilityPlan,
+    FormularyMedicationCoverage,
     SurescriptsBenefitsResponse,
     SurescriptsEligibilityResponse,
+    SurescriptsFormularyResponse,
     TherapeuticAlternative,
 )
 
@@ -257,5 +259,87 @@ def test_benefits_response_from_context_empty() -> None:
     assert response.correlation_id == ""
     assert response.patient_id == ""
     assert response.medication_ndc == ""
+    assert response.coverages == []
+    assert response.error is None
+
+
+def test_formulary_response_from_context_happy_path() -> None:
+    """A populated context parses into per-plan, per-medication formulary coverage."""
+    response = SurescriptsFormularyResponse.from_context(
+        {
+            "correlation_id": "abc-123",
+            "patient_id": "patient-key-1",
+            "coverages": [
+                {
+                    "pbm_name": "Acme",
+                    "payer_id": "P1",
+                    "medications": [
+                        {
+                            "ndc": "00071015523",
+                            "description": "LIPITOR 10 MG TABLET",
+                            "formulary_status": "Non-Formulary",
+                            "prior_authorization_required": True,
+                            "quantity_limits": ["30 units per 30 days"],
+                            "copays": ["Tier 3 of 5: $40"],
+                        },
+                        {"ndc": "00093505698", "formulary_status": "Preferred Level 1"},
+                    ],
+                    "rejected": False,
+                    "reject_reason": None,
+                }
+            ],
+            "error": None,
+        }
+    )
+
+    assert response.correlation_id == "abc-123"
+    assert response.patient_id == "patient-key-1"
+    assert response.error is None
+    [coverage] = response.coverages
+    assert coverage.pbm_name == "Acme"
+    assert coverage.payer_id == "P1"
+    assert coverage.medications == [
+        FormularyMedicationCoverage(
+            ndc="00071015523",
+            description="LIPITOR 10 MG TABLET",
+            formulary_status="Non-Formulary",
+            prior_authorization_required=True,
+            step_therapy_required=False,
+            quantity_limits=["30 units per 30 days"],
+            copays=["Tier 3 of 5: $40"],
+        ),
+        FormularyMedicationCoverage(
+            ndc="00093505698",
+            description=None,
+            formulary_status="Preferred Level 1",
+            prior_authorization_required=False,
+            step_therapy_required=False,
+            quantity_limits=[],
+            copays=[],
+        ),
+    ]
+
+
+def test_formulary_response_from_context_error_path() -> None:
+    """An error context parses with the error string and no coverages."""
+    response = SurescriptsFormularyResponse.from_context(
+        {
+            "correlation_id": "abc-123",
+            "patient_id": "patient-key-1",
+            "coverages": [],
+            "error": "pharmacy_upstream_error",
+        }
+    )
+
+    assert response.coverages == []
+    assert response.error == "pharmacy_upstream_error"
+
+
+def test_formulary_response_from_context_empty() -> None:
+    """An empty context still produces a default-shaped response."""
+    response = SurescriptsFormularyResponse.from_context({})
+
+    assert response.correlation_id == ""
+    assert response.patient_id == ""
     assert response.coverages == []
     assert response.error is None

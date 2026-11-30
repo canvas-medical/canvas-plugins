@@ -1,8 +1,15 @@
 import json
 
+import pytest
+from pydantic import ValidationError
+
+from canvas_sdk.effects import EffectType
 from canvas_sdk.effects.surescripts.surescripts_messages import (
+    MAX_FORMULARY_MEDICATIONS,
+    FormularyMedication,
     SendSurescriptsBenefitsRequestEffect,
     SendSurescriptsEligibilityRequestEffect,
+    SendSurescriptsFormularyRequestEffect,
 )
 
 
@@ -99,3 +106,90 @@ def test_send_benefits_effect_auto_generated_ids_are_unique() -> None:
     )
 
     assert a.correlation_id != b.correlation_id
+
+
+def test_send_formulary_effect_payload() -> None:
+    """The effect serializes every medication alongside the patient, staff, and plan."""
+    effect = SendSurescriptsFormularyRequestEffect(
+        patient_id="patient-key-1",
+        staff_id="staff-key-1",
+        plan="Acme PBM",
+        medications=[
+            FormularyMedication(ndc="00071015523", description="Lipitor 10 mg tablet"),
+            FormularyMedication(ndc="00093505698", description="Atorvastatin 10 mg tablet"),
+        ],
+        correlation_id="abc-123",
+    )
+
+    applied = effect.apply()
+
+    assert applied.type == EffectType.SEND_SURESCRIPTS_FORMULARY_REQUEST
+    assert json.loads(applied.payload) == {
+        "patient_id": "patient-key-1",
+        "staff_id": "staff-key-1",
+        "plan": "Acme PBM",
+        "medications": [
+            {"ndc": "00071015523", "description": "Lipitor 10 mg tablet"},
+            {"ndc": "00093505698", "description": "Atorvastatin 10 mg tablet"},
+        ],
+        "correlation_id": "abc-123",
+    }
+
+
+@pytest.mark.parametrize("count", [0, MAX_FORMULARY_MEDICATIONS + 1])
+def test_send_formulary_effect_rejects_medication_count(count: int) -> None:
+    """The effect needs at least one medication and accepts at most the documented maximum."""
+    with pytest.raises(ValidationError):
+        SendSurescriptsFormularyRequestEffect(
+            patient_id="p",
+            staff_id="s",
+            plan="pl",
+            medications=[FormularyMedication(ndc=str(i), description="d") for i in range(count)],
+        )
+
+
+def test_send_formulary_effect_accepts_maximum_medications() -> None:
+    """Exactly the maximum number of medications is allowed."""
+    effect = SendSurescriptsFormularyRequestEffect(
+        patient_id="p",
+        staff_id="s",
+        plan="pl",
+        medications=[
+            FormularyMedication(ndc=str(i), description="d")
+            for i in range(MAX_FORMULARY_MEDICATIONS)
+        ],
+    )
+
+    assert len(json.loads(effect.apply().payload)["medications"]) == MAX_FORMULARY_MEDICATIONS
+
+
+@pytest.mark.parametrize(
+    ("patient_id", "staff_id", "plan", "missing"),
+    [
+        (None, "s", "pl", "patient_id"),
+        ("p", None, "pl", "staff_id"),
+        ("p", "s", None, "plan"),
+    ],
+)
+def test_send_formulary_effect_requires_fields_to_apply(
+    patient_id: str | None,
+    staff_id: str | None,
+    plan: str | None,
+    missing: str,
+) -> None:
+    """Patient, staff, and plan are required to apply the effect."""
+    effect = SendSurescriptsFormularyRequestEffect(
+        patient_id=patient_id,
+        staff_id=staff_id,
+        plan=plan,
+        medications=[FormularyMedication(ndc="n", description="d")],
+    )
+
+    with pytest.raises(ValidationError, match=missing):
+        effect.apply()
+
+
+def test_formulary_medication_rejects_blank_ndc() -> None:
+    """A medication needs a non-empty NDC."""
+    with pytest.raises(ValidationError):
+        FormularyMedication(ndc="", description="d")
