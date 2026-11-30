@@ -2,8 +2,9 @@
 Typed wrappers for SURESCRIPTS_*_RESPONSE event payloads.
 
 Plugins receive these as the `context` of an `Event` whose `type` is
-`EventType.SURESCRIPTS_ELIGIBILITY_RESPONSE` or
-`EventType.SURESCRIPTS_BENEFITS_RESPONSE`. The home-app interpreter populates
+`EventType.SURESCRIPTS_ELIGIBILITY_RESPONSE`,
+`EventType.SURESCRIPTS_BENEFITS_RESPONSE`, or
+`EventType.SURESCRIPTS_FORMULARY_RESPONSE`. The home-app interpreter populates
 the context with a sanitized payload — never raw X12 / protocol data — and
 echoes the `correlation_id` from the originating request effect.
 """
@@ -152,10 +153,83 @@ class SurescriptsBenefitsResponse:
         )
 
 
+@dataclasses.dataclass(frozen=True)
+class FormularyMedicationCoverage:
+    """Formulary and coverage detail for one medication in a Surescripts formulary response."""
+
+    ndc: str
+    description: str | None
+    formulary_status: str | None
+    prior_authorization_required: bool
+    step_therapy_required: bool
+    quantity_limits: list[str]
+    copays: list[str]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FormularyMedicationCoverage":
+        """Build a FormularyMedicationCoverage from a dict in the event context."""
+        return cls(
+            ndc=data.get("ndc", ""),
+            description=data.get("description"),
+            formulary_status=data.get("formulary_status"),
+            prior_authorization_required=bool(data.get("prior_authorization_required", False)),
+            step_therapy_required=bool(data.get("step_therapy_required", False)),
+            quantity_limits=list(data.get("quantity_limits") or []),
+            copays=list(data.get("copays") or []),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class FormularyCoverage:
+    """Formulary detail for every requested medication under one plan."""
+
+    pbm_name: str
+    payer_id: str
+    medications: list[FormularyMedicationCoverage]
+    rejected: bool
+    reject_reason: str | None
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "FormularyCoverage":
+        """Build a FormularyCoverage from a dict in the event context."""
+        return cls(
+            pbm_name=data.get("pbm_name", ""),
+            payer_id=data.get("payer_id", ""),
+            medications=[
+                FormularyMedicationCoverage.from_dict(m) for m in data.get("medications") or []
+            ],
+            rejected=bool(data.get("rejected", False)),
+            reject_reason=data.get("reject_reason"),
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class SurescriptsFormularyResponse:
+    """Sanitized payload of a SURESCRIPTS_FORMULARY_RESPONSE event."""
+
+    correlation_id: str
+    patient_id: str
+    coverages: list[FormularyCoverage]
+    error: str | None
+
+    @classmethod
+    def from_context(cls, context: dict[str, Any]) -> "SurescriptsFormularyResponse":
+        """Parse the event.context dict produced by home-app's interpreter."""
+        return cls(
+            correlation_id=context.get("correlation_id", ""),
+            patient_id=context.get("patient_id", ""),
+            coverages=[FormularyCoverage.from_dict(c) for c in context.get("coverages") or []],
+            error=context.get("error"),
+        )
+
+
 __exports__ = (
     "BenefitCoverage",
     "EligibilityPlan",
+    "FormularyCoverage",
+    "FormularyMedicationCoverage",
     "SurescriptsBenefitsResponse",
     "SurescriptsEligibilityResponse",
+    "SurescriptsFormularyResponse",
     "TherapeuticAlternative",
 )
