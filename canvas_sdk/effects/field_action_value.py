@@ -16,6 +16,10 @@ class FieldActionValue(_BaseEffect):
 
     A ``value`` of ``None`` means the action has no value to fill.
 
+    Canvas sends the event both to decide whether to offer the action, each time the
+    field is shown on a staged command, and again when the user clicks it. Handlers
+    should answer quickly and have no side effects.
+
     Example:
         if self.event.context["action"] == "standard_sig":
             return [FieldActionValue(value="Take 1 tablet by mouth daily").apply()]
