@@ -117,7 +117,8 @@ jobs:
 
       # Have canvas-agents open a pull request raising the canvas CLI janus's image installs to
       # this release. canvas-agents' own daily check of PyPI is the backstop, so a failed
-      # dispatch doesn't fail the release.
+      # dispatch doesn't fail the release. CANVAS_AGENTS_WORKFLOW_DISPATCH_TOKEN is a `pypi`
+      # environment secret, so only jobs in that environment can read it.
       - name: Dispatch canvas-agents' canvas CLI bump
         if: ${{ !inputs.publish-tag && !inputs.dry-run && steps.release.outputs.released == 'true' }}
         continue-on-error: true
