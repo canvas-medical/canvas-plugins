@@ -114,6 +114,17 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: gh workflow run bump-canvas-cli.yml --repo canvas-medical/studio --ref development -f version="$VERSION"
 
+      # Have canvas-agents open a pull request raising the canvas CLI janus's image installs to
+      # this release. canvas-agents' own daily check of PyPI is the backstop, so a failed
+      # dispatch doesn't fail the release.
+      - name: Dispatch canvas-agents' canvas CLI bump
+        if: ${{ !inputs.publish-tag && !inputs.dry-run && steps.release.outputs.released == 'true' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.CANVAS_AGENTS_WORKFLOW_DISPATCH_TOKEN }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: gh workflow run bump-canvas-cli.yml --repo canvas-medical/canvas-agents --ref main -f version="$VERSION"
+
       - name: Publish distributions to the GitHub Release (re-publish)
         if: ${{ inputs.publish-tag && !inputs.dry-run }}
         env:
