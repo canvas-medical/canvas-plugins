@@ -105,7 +105,8 @@ jobs:
 
       # Have Studio open a pull request raising the canvas CLI its server image installs to this
       # release. Studio's own daily check of PyPI is the backstop, so a failed dispatch doesn't
-      # fail the release.
+      # fail the release. STUDIO_WORKFLOW_DISPATCH_TOKEN is a `pypi` environment secret, so only
+      # jobs in that environment can read it.
       - name: Dispatch Studio's canvas CLI bump
         if: ${{ !inputs.publish-tag && !inputs.dry-run && steps.release.outputs.released == 'true' }}
         continue-on-error: true
