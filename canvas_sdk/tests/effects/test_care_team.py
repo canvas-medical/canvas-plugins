@@ -1,6 +1,5 @@
 import json
 from unittest.mock import MagicMock, patch
-from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
@@ -49,45 +48,6 @@ def test_add_member_emits_effect(
         "staff_id": STAFF_ID,
         "role_id": 7,
         "lead": True,
-    }
-
-
-@patch(MOCK_ROLE)
-@patch(MOCK_STAFF)
-@patch(MOCK_PATIENT)
-def test_add_member_uuid_ids_emit_undashed_keys(
-    mock_patient: MagicMock, mock_staff: MagicMock, mock_role: MagicMock
-) -> None:
-    """UUID ids are sent as 32-character undashed keys and looked up by that same key."""
-    _mock_exists(mock_patient)
-    _mock_exists(mock_staff)
-    _mock_role(mock_role)
-
-    effect = CareTeamEffect(patient_id=UUID(PATIENT_ID)).add_member(
-        staff_id=UUID(STAFF_ID), role_id=ROLE_ID
-    )
-
-    data = json.loads(effect.payload)["data"]
-    assert data["patient_id"] == PATIENT_ID
-    assert data["staff_id"] == STAFF_ID
-    mock_patient.filter.assert_called_with(id=PATIENT_ID)
-    mock_staff.filter.assert_called_with(id=STAFF_ID)
-
-
-@patch(MOCK_STAFF)
-@patch(MOCK_PATIENT)
-def test_deactivate_member_uuid_ids_emit_undashed_keys(
-    mock_patient: MagicMock, mock_staff: MagicMock
-) -> None:
-    """UUID ids on deactivate are sent as 32-character undashed keys."""
-    _mock_exists(mock_patient)
-    _mock_exists(mock_staff)
-
-    effect = CareTeamEffect(patient_id=UUID(PATIENT_ID)).deactivate_member(staff_id=UUID(STAFF_ID))
-
-    assert json.loads(effect.payload)["data"] == {
-        "patient_id": PATIENT_ID,
-        "staff_id": STAFF_ID,
     }
 
 

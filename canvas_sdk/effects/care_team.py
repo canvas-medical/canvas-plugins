@@ -1,7 +1,5 @@
 from typing import Any
-from uuid import UUID
 
-from pydantic import field_validator
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.base import Model
@@ -16,7 +14,7 @@ class CareTeamEffect(Model):
     Effect for performing actions on a patient's care team.
 
     Attributes:
-        patient_id (UUID | str): The unique identifier of the patient whose care team is changed.
+        patient_id (str): The unique identifier of the patient whose care team is changed.
 
     Example:
         role = CareTeamRole.objects.get(code="446050000", system="http://snomed.info/sct")
@@ -27,13 +25,13 @@ class CareTeamEffect(Model):
         )
     """
 
-    patient_id: UUID | str
+    patient_id: str
 
-    def add_member(self, staff_id: UUID | str, role_id: int, lead: bool = False) -> Effect:
+    def add_member(self, staff_id: str, role_id: int, lead: bool = False) -> Effect:
         """Add a staff member to the patient's care team with the given role.
 
         Args:
-            staff_id (UUID | str): The staff member's id.
+            staff_id (str): The staff member's id.
             role_id (int): The care team role's `dbid`; the role must be active.
             lead (bool): Whether the member becomes the care team lead, replacing the current one.
 
@@ -44,11 +42,11 @@ class CareTeamEffect(Model):
             patient_id=self.patient_id, staff_id=staff_id, role_id=role_id, lead=lead
         ).apply()
 
-    def deactivate_member(self, staff_id: UUID | str) -> Effect:
+    def deactivate_member(self, staff_id: str) -> Effect:
         """Deactivate a staff member on the patient's care team.
 
         Args:
-            staff_id (UUID | str): The id of a staff member with an active membership.
+            staff_id (str): The id of a staff member with an active membership.
 
         Returns:
             Effect: The effect that deactivates the member.
@@ -59,21 +57,8 @@ class CareTeamEffect(Model):
 class _CareTeamMemberBase(_BaseEffect):
     """Base class for managing care team members."""
 
-    patient_id: UUID | str
-    staff_id: UUID | str
-
-    @field_validator("patient_id", "staff_id", mode="before")
-    @classmethod
-    def _normalize_id(cls, value: UUID | str) -> str:
-        """Convert a UUID to its 32-character undashed key, leaving string ids unchanged.
-
-        Args:
-            value (UUID | str): The patient or staff id as given by the caller.
-
-        Returns:
-            str: The undashed key for a UUID, otherwise the original string.
-        """
-        return value.hex if isinstance(value, UUID) else value
+    patient_id: str
+    staff_id: str
 
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
@@ -101,7 +86,7 @@ class _CareTeamMemberBase(_BaseEffect):
     @property
     def values(self) -> dict[str, Any]:
         """The effect's serializable data."""
-        return {"patient_id": str(self.patient_id), "staff_id": str(self.staff_id)}
+        return {"patient_id": self.patient_id, "staff_id": self.staff_id}
 
 
 class _AddCareTeamMember(_CareTeamMemberBase):
