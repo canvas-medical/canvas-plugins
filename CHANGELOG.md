@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v1.27.0 (2026-12-01)
+
+### Features
+
+- Draft a prescription's dispense unit and quantity, and return medications' FDB codes, from the
+  agent tools ([#2040](https://github.com/canvas-medical/canvas-plugins/pull/2040),
+  [`f62a5c0`](https://github.com/canvas-medical/canvas-plugins/commit/f62a5c0dca7834e51d3608a56caba4c62e0e74f9))
+
+- Name a catalog listing's video by its slug in the canvas video library
+  ([#2052](https://github.com/canvas-medical/canvas-plugins/pull/2052),
+  [`2ceaee5`](https://github.com/canvas-medical/canvas-plugins/commit/2ceaee5f9e63dc3bc74f35a4a8bef518652dddfc))
+
+
 ## v1.26.1 (2026-11-30)
 
 ### Bug Fixes
