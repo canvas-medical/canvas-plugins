@@ -137,6 +137,16 @@ def validate_manifest_file(manifest_json: dict) -> None:
                 f"dependency name {error.instance!r} must be lowercase letters, digits and "
                 "underscores, starting with a letter, at most 256 characters."
             )
+        # A video in a retired shape gets Canvas Platform's sentence, which says what to write.
+        if (
+            list(error.path) == ["catalog", "video"]
+            and isinstance(error.instance, dict)
+            and error.instance.keys() & {"url", "sha256", "poster"}
+        ):
+            raise ValidationError(
+                "catalog video is named by its slug in the Canvas video library, as "
+                '{"library": "chart-chat"}, and the library holds its poster.'
+            )
         if error.path and len(error.path) and error.path[0] == "tags":
             if error.validator == "enum":
                 tag_value_warnings.append(error)

@@ -355,6 +355,28 @@ def test_manifest_rejects_malformed_catalog_listing(
         validate_manifest_file(handler_manifest_example)
 
 
+@pytest.mark.parametrize(
+    "video",
+    [
+        {"url": "https://youtu.be/dQw4w9WgXcQ"},
+        {"sha256": "ab" * 32},
+        {"library": "chart-chat", "poster": "assets/poster.png"},
+    ],
+    ids=["video-youtube-url", "video-sha256", "video-poster"],
+)
+def test_manifest_refuses_a_retired_video_shape_with_platforms_sentence(
+    handler_manifest_example: dict, video: dict
+) -> None:
+    """A video naming `url`, `sha256` or `poster` gets the sentence Canvas Platform gives."""
+    handler_manifest_example["catalog"] = {**MINIMAL, "video": video}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert error.value.message == (
+        "catalog video is named by its slug in the Canvas video library, as "
+        '{"library": "chart-chat"}, and the library holds its poster.'
+    )
+
+
 def _dependency(name: str = "scribe_core", **overrides: Any) -> dict:
     """Return a valid dependency entry, with any key overridden."""
     return {"name": name, "publisher": "canvas-medical", "version": "1.16.0", **overrides}
