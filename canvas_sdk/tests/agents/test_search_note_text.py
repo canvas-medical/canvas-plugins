@@ -203,6 +203,27 @@ def test_a_capped_scan_says_so_and_before_reaches_the_older_notes(
 
 
 @pytest.mark.django_db
+def test_a_cap_inside_one_dates_notes_checks_the_rest_of_that_date(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``before`` is exclusive, so the cap's date is finished on the page that reached it."""
+    monkeypatch.setattr(STANDARD_TOOLS_MODULE, "SEARCH_NOTE_TEXT_MAX_CANDIDATES", 2)
+    patient = PatientFactory.create()
+    target = _note(patient, 11, "Type 2 diabetes, stable.")
+    for _ in range(2):
+        _note(patient, 11, "Knee exam unchanged.")
+    _note(patient, 1, "Knee exam unchanged.")
+
+    rows = _search(patient, text="type")
+
+    assert [row["id"] for row in rows[:-1]] == [str(target.id)]
+    assert rows[-1] == {
+        "truncated": True,
+        "oldest_checked": datetime(2026, 1, 11, tzinfo=UTC).isoformat(),
+    }
+
+
+@pytest.mark.django_db
 def test_the_scan_reads_only_what_the_text_check_needs() -> None:
     """The candidate scan joins no provider or note type; only matched notes load those."""
     patient = PatientFactory.create()

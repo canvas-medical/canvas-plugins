@@ -1412,18 +1412,35 @@ def _search_note_text(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> list
     word_patterns = [_word_pattern([word]) for word in words]
     phrase = _word_pattern(words)
     snippets: dict[int, str] = {}
-    oldest_checked: datetime | None = None
+
+    def reached_limit(note: Any) -> bool:
+        text = _note_text(note)
+        if all(pattern.search(text) for pattern in word_patterns):
+            snippets[note.dbid] = _match_snippet(text, phrase, word_patterns[0])
+        return len(snippets) == limit
+
+    last_checked: Any = None
     truncated = False
     for checked, note in enumerate(candidates.iterator(chunk_size=SEARCH_NOTE_TEXT_CHUNK_SIZE)):
         if checked == SEARCH_NOTE_TEXT_MAX_CANDIDATES:
             truncated = True
+            if note.datetime_of_service == last_checked.datetime_of_service:
+                # `before` is exclusive, so a page that stops inside one date's notes
+                # checks the rest of that date, or the next page would skip them.
+                same_date = notes.filter(
+                    datetime_of_service=last_checked.datetime_of_service,
+                    dbid__lt=last_checked.dbid,
+                ).only("title", "body", "datetime_of_service")
+                for tied in same_date.order_by("-dbid").iterator(
+                    chunk_size=SEARCH_NOTE_TEXT_CHUNK_SIZE
+                ):
+                    if reached_limit(tied):
+                        break
             break
-        oldest_checked = note.datetime_of_service
-        text = _note_text(note)
-        if all(pattern.search(text) for pattern in word_patterns):
-            snippets[note.dbid] = _match_snippet(text, phrase, word_patterns[0])
-            if len(snippets) == limit:
-                break
+        last_checked = note
+        if reached_limit(note):
+            break
+    oldest_checked = last_checked.datetime_of_service if last_checked else None
 
     by_dbid: dict[int, Any] = {}
     if snippets:
