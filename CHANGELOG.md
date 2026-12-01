@@ -1,6 +1,19 @@
 # CHANGELOG
 
 
+## v1.26.1 (2026-11-30)
+
+### Bug Fixes
+
+- Send the page a plugin prints in a POST body to web-to-pdf
+  ([#2048](https://github.com/canvas-medical/canvas-plugins/pull/2048),
+  [`b7ea9bd`](https://github.com/canvas-medical/canvas-plugins/commit/b7ea9bdbb8f242fe5a8ccb874eb495a63010c3eb))
+
+- **data**: Keep refill requests in the queue until a sent response answers them
+  ([#2033](https://github.com/canvas-medical/canvas-plugins/pull/2033),
+  [`992219f`](https://github.com/canvas-medical/canvas-plugins/commit/992219f5dfbb0a4dbc035014f94d6a35c3828952))
+
+
 ## v1.26.0 (2026-11-27)
 
 ### Features
