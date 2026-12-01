@@ -17,29 +17,41 @@ class CareTeamEffect(Model):
         patient_id (str): The unique identifier of the patient whose care team is changed.
 
     Example:
-        role = CareTeamRole.objects.get(code="446050000", system="http://snomed.info/sct")
         effect = CareTeamEffect(patient_id="5350cd20de8a470aa570a852859ac87e").add_member(
             staff_id="4150cd20de8a470aa570a852859ac87e",
-            role_id=role.dbid,
+            role_system="http://snomed.info/sct",
+            role_code="446050000",
             lead=True,
         )
     """
 
     patient_id: str
 
-    def add_member(self, staff_id: str, role_id: int, lead: bool = False) -> Effect:
+    def add_member(
+        self,
+        staff_id: str,
+        role_system: str,
+        role_code: str,
+        lead: bool = False,
+    ) -> Effect:
         """Add a staff member to the patient's care team with the given role.
 
         Args:
             staff_id (str): The staff member's id.
-            role_id (int): The care team role's `dbid`; the role must be active.
+            role_system (str): The care team role's coding system.
+            role_code (str): The care team role's code; exactly one active role must have this
+                system and code.
             lead (bool): Whether the member becomes the care team lead, replacing the current one.
 
         Returns:
             Effect: The effect that adds the member.
         """
         return _AddCareTeamMember(
-            patient_id=self.patient_id, staff_id=staff_id, role_id=role_id, lead=lead
+            patient_id=self.patient_id,
+            staff_id=staff_id,
+            role_system=role_system,
+            role_code=role_code,
+            lead=lead,
         ).apply()
 
     def deactivate_member(self, staff_id: str) -> Effect:
@@ -92,7 +104,8 @@ class _CareTeamMemberBase(_BaseEffect):
 class _AddCareTeamMember(_CareTeamMemberBase):
     """Effect to add a member to a patient's care team."""
 
-    role_id: int
+    role_system: str
+    role_code: str
     lead: bool = False
 
     class Meta:
@@ -101,23 +114,25 @@ class _AddCareTeamMember(_CareTeamMemberBase):
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
 
-        role_active = (
-            CareTeamRole.objects.filter(dbid=self.role_id).values_list("active", flat=True).first()
-        )
-        if role_active is None:
+        role_count = CareTeamRole.objects.filter(
+            system=self.role_system, code=self.role_code, active=True
+        ).count()
+        if role_count == 0:
             errors.append(
                 self._create_error_detail(
-                    "role_id",
-                    f"CareTeamRole with id: {self.role_id} does not exist.",
-                    self.role_id,
+                    "role_code",
+                    f"No active CareTeamRole with system {self.role_system} "
+                    f"and code {self.role_code}.",
+                    self.role_code,
                 )
             )
-        elif not role_active:
+        elif role_count > 1:
             errors.append(
                 self._create_error_detail(
-                    "role_id",
-                    f"CareTeamRole with id: {self.role_id} is not active.",
-                    self.role_id,
+                    "role_code",
+                    f"{role_count} active CareTeamRoles have system {self.role_system} "
+                    f"and code {self.role_code}; the role is ambiguous.",
+                    self.role_code,
                 )
             )
 
@@ -126,7 +141,12 @@ class _AddCareTeamMember(_CareTeamMemberBase):
     @property
     def values(self) -> dict[str, Any]:
         """The effect's serializable data."""
-        return {**super().values, "role_id": self.role_id, "lead": self.lead}
+        return {
+            **super().values,
+            "role_system": self.role_system,
+            "role_code": self.role_code,
+            "lead": self.lead,
+        }
 
 
 class _DeactivateCareTeamMember(_CareTeamMemberBase):
