@@ -99,7 +99,11 @@ class AddCareTeamMemberHandler(BaseHandler):
             care_team.deactivate_member(staff_id=membership.staff.id)
             for membership in blocking
             if membership.staff.id == "{care_team_staff_id}"
-            or (membership.role is not None and membership.role.code == "{PRIMARY_CARE_PHYSICIAN}")
+            or (
+                membership.role is not None
+                and membership.role.system == "{SNOMED}"
+                and membership.role.code == "{PRIMARY_CARE_PHYSICIAN}"
+            )
         ]
         effects.append(
             care_team.add_member(
