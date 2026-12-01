@@ -104,18 +104,19 @@ jobs:
         run: gh workflow run mirror-canvas-plugins.yml --repo canvas-medical/canvas --ref develop
 
       # Have canvas-agents open a pull request raising the canvas CLI janus's image installs to
-      # this release. The token is the canvas-investigator App's, limited to Actions write on
-      # canvas-agents, and expires after an hour; the App's key is a `pypi` environment secret,
-      # so only jobs in that environment can read it. canvas-agents' own daily check of PyPI is
-      # the backstop, so a failed token or dispatch doesn't fail the release.
+      # this release. The token comes from an App that holds only Actions write and is installed
+      # only on canvas-agents, and it expires after an hour; the App's client id and key are on
+      # the `pypi` environment, so only jobs in that environment can read them. canvas-agents'
+      # own daily check of PyPI is the backstop, so a failed token or dispatch doesn't fail the
+      # release.
       - name: Token for canvas-medical/canvas-agents
         id: canvas-agents-token
         if: ${{ !inputs.publish-tag && !inputs.dry-run && steps.release.outputs.released == 'true' }}
         continue-on-error: true
         uses: actions/create-github-app-token@v3
         with:
-          client-id: ${{ vars.INVESTIGATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.INVESTIGATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.CANVAS_AGENTS_DISPATCH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CANVAS_AGENTS_DISPATCH_APP_PRIVATE_KEY }}
           owner: canvas-medical
           repositories: canvas-agents
           permission-actions: write
