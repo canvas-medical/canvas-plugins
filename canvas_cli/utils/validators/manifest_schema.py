@@ -1,14 +1,9 @@
 from canvas_sdk.agents.progress import PROGRESS_LEVELS
 from canvas_sdk.agents.run_record import DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS
 
-# A video's YouTube address: a watch link, a youtu.be link or an embed link, each naming
-# an 11-character id, never the embed words for a playlist or a live stream. No named
-# groups, since editors read the schema as ECMA regex.
-YOUTUBE_URL = (
-    r"^https://(?:(?:www\.|m\.)?youtube\.com/watch\?(?:[^#]*?&)??v=|youtu\.be/"
-    r"|(?:www\.)?youtube\.com/embed/|www\.youtube-nocookie\.com/embed/)"
-    r"(?!(?:videoseries|live_stream)(?![A-Za-z0-9_-]))[A-Za-z0-9_-]{11}(?![A-Za-z0-9_-])"
-)
+# A folder of the Canvas video library: lowercase words joined by single hyphens. It ends
+# with a lookahead rather than `$`, which in Python also matches before a final newline.
+LIBRARY_SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*(?![\s\S])"
 
 # Keys a bundle may not carry: it is made of other plugins and has no code of its own.
 BUNDLE_FORBIDDEN_KEYS = ("components", "custom_data", "variables", "secrets")
@@ -471,30 +466,18 @@ manifest_schema = {
                     "pattern": r"^(?!/)(?!.*\.\.)[^\\]+\.(?:png|jpe?g|webp)$",
                 },
                 "video": {
-                    "description": "The video the plugin's page plays in its screenshot row, first, behind the poster image: an MP4 Canvas holds, named by its sha256, or a YouTube url.",
+                    "description": "The video the plugin's page plays in its screenshot row, first, named by its slug in the Canvas video library, which also holds its poster.",
                     "type": "object",
                     "properties": {
-                        "sha256": {
-                            "description": "The MP4's SHA-256 in 64 lowercase hex digits. Canvas uploads the MP4 to Platform.",
+                        "library": {
+                            "description": "The video's slug in the Canvas video library, such as chart-chat: lowercase letters and digits joined by single hyphens.",
                             "type": "string",
-                            "pattern": r"^[0-9a-f]{64}$",
-                            # `$` also matches before a final newline in Python.
+                            "pattern": LIBRARY_SLUG,
                             "maxLength": 64,
-                        },
-                        "url": {
-                            "description": "A YouTube watch, youtu.be or embed link, over https. The video must allow embedding.",
-                            "type": "string",
-                            "pattern": YOUTUBE_URL,
-                        },
-                        "poster": {
-                            "description": "Image inside the package folder shown until the video plays. Ends in .png, .jpg, .jpeg or .webp, in lowercase.",
-                            "type": "string",
-                            "pattern": r"^(?!/)(?!.*\.\.)[^\\]+\.(?:png|jpe?g|webp)$",
                         },
                         "caption": {"type": "string", "maxLength": 40},
                     },
-                    "required": ["poster"],
-                    "oneOf": [{"required": ["sha256"]}, {"required": ["url"]}],
+                    "required": ["library"],
                     "additionalProperties": False,
                 },
                 "setup_guide": {
