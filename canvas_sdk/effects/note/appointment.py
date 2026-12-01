@@ -12,7 +12,11 @@ from canvas_sdk.effects.base import _BaseEffect
 from canvas_sdk.effects.note.base import AppointmentABC
 from canvas_sdk.v1.data import Appointment as AppointmentDataModel
 from canvas_sdk.v1.data import AppointmentLabel, NoteType, Patient
-from canvas_sdk.v1.data.note import NoteTypeCategories
+from canvas_sdk.v1.data.note import NoteStates, NoteTypeCategories
+
+# Booked and Reverted are the only appointment note states Canvas can reschedule from.
+# Rescheduling from any other state (Cancelled, No show) would book the note again.
+RESCHEDULABLE_NOTE_STATES = frozenset({NoteStates.BOOKED, NoteStates.REVERTED})
 
 
 class ScheduleEvent(AppointmentABC):
@@ -234,11 +238,11 @@ class Appointment(AppointmentABC):
         # recreates the appointment and books its note again, so it only applies
         # while the note is still an appointment note.
         if method == "reschedule" and self.instance_id:
-            note_category = (
+            note_category, note_state = (
                 AppointmentDataModel.objects.filter(id=self.instance_id)
-                .values_list("note__note_type_version__category", flat=True)
+                .values_list("note__note_type_version__category", "note__current_state__state")
                 .first()
-            )
+            ) or (None, None)
             if note_category and note_category != NoteTypeCategories.APPOINTMENT:
                 errors.append(
                     self._create_error_detail(
@@ -246,6 +250,16 @@ class Appointment(AppointmentABC):
                         f"Appointment with ID {self.instance_id} cannot be rescheduled because "
                         "its note is no longer an appointment note (for example, the patient "
                         "has been checked in).",
+                        self.instance_id,
+                    )
+                )
+            elif note_state and note_state not in RESCHEDULABLE_NOTE_STATES:
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        f"Appointment with ID {self.instance_id} cannot be rescheduled because "
+                        f"its note is {NoteStates(note_state).label.lower()}; only booked or "
+                        "reverted appointments can be rescheduled.",
                         self.instance_id,
                     )
                 )

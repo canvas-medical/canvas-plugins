@@ -19,7 +19,7 @@ from canvas_sdk.effects.note.appointment import (
 from canvas_sdk.test_utils.factories import NoteFactory, NoteTypeFactory
 from canvas_sdk.v1.data import Appointment as AppointmentDataModel
 from canvas_sdk.v1.data.appointment import AppointmentProgressStatus
-from canvas_sdk.v1.data.note import NoteType, NoteTypeCategories
+from canvas_sdk.v1.data.note import CurrentNoteStateEvent, NoteStates, NoteType, NoteTypeCategories
 
 
 @pytest.fixture
@@ -37,9 +37,10 @@ def mock_db_queries() -> Generator[dict[str, MagicMock]]:
         mock_staff.filter.return_value.exists.return_value = True
         mock_patient.filter.return_value.exists.return_value = True
         mock_appointment.filter.return_value.exists.return_value = True
-        # The appointment's note is still an appointment note (not checked in).
+        # The appointment's note is still a booked appointment note.
         mock_appointment.filter.return_value.values_list.return_value.first.return_value = (
-            NoteTypeCategories.APPOINTMENT
+            NoteTypeCategories.APPOINTMENT,
+            NoteStates.BOOKED,
         )
 
         # Note type default behavior
@@ -459,9 +460,13 @@ def test_appointment_reschedule_nonexistent_appointment(
     assert any("Appointment with ID" in str(e) and "does not exist" in str(e) for e in errors)
 
 
-def _appointment_with_note_category(category: NoteTypeCategories) -> AppointmentDataModel:
-    """An appointment whose note carries a note type of ``category``."""
+def _appointment_with_note(
+    category: NoteTypeCategories,
+    state: NoteStates,
+) -> AppointmentDataModel:
+    """An appointment whose note carries a note type of ``category`` and is in ``state``."""
     note = NoteFactory.create(note_type_version=NoteTypeFactory.create(category=category))
+    CurrentNoteStateEvent.objects.create(note=note, state=state)
     return AppointmentDataModel.objects.create(
         patient=note.patient,
         note=note,
@@ -475,9 +480,10 @@ def _appointment_with_note_category(category: NoteTypeCategories) -> Appointment
 
 
 @pytest.mark.django_db
-def test_appointment_reschedule_allows_appointment_note() -> None:
-    """An appointment whose note is still an appointment note can be rescheduled."""
-    appointment = _appointment_with_note_category(NoteTypeCategories.APPOINTMENT)
+@pytest.mark.parametrize("state", [NoteStates.BOOKED, NoteStates.REVERTED])
+def test_appointment_reschedule_allows_booked_or_reverted_appointment(state: NoteStates) -> None:
+    """A booked or reverted appointment can be rescheduled."""
+    appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, state)
 
     effect = Appointment(
         instance_id=str(appointment.id), start_time=datetime.datetime.now()
@@ -487,13 +493,51 @@ def test_appointment_reschedule_allows_appointment_note() -> None:
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("state", "label"),
+    [(NoteStates.CANCELLED, "canceled"), (NoteStates.NOSHOW, "no show")],
+)
+def test_appointment_reschedule_rejects_cancelled_or_no_show_appointment(
+    state: NoteStates,
+    label: str,
+) -> None:
+    """Rescheduling a cancelled or no-show appointment is refused.
+
+    Canvas would book the note again, bringing back a visit the clinic cancelled or
+    marked no-show.
+    """
+    appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, state)
+
+    with pytest.raises(ValidationError) as exc_info:
+        Appointment(
+            instance_id=str(appointment.id), start_time=datetime.datetime.now()
+        ).reschedule()
+
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert f"its note is {label}; only booked or reverted" in errors[0]["msg"]
+
+
+@pytest.mark.django_db
+def test_appointment_update_allows_cancelled_appointment() -> None:
+    """Updating a cancelled appointment in place is still allowed."""
+    appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, NoteStates.CANCELLED)
+
+    effect = Appointment(
+        instance_id=str(appointment.id), meeting_link="https://new-link.com"
+    ).update()
+
+    assert effect.type == EffectType.UPDATE_APPOINTMENT
+
+
+@pytest.mark.django_db
 def test_appointment_reschedule_rejects_note_that_is_no_longer_an_appointment_note() -> None:
     """Rescheduling is refused once the appointment's note is no longer an appointment note.
 
     Checking in converts the note to an encounter note type, and Canvas cannot
     reschedule it without reverting the note to Booked.
     """
-    appointment = _appointment_with_note_category(NoteTypeCategories.ENCOUNTER)
+    appointment = _appointment_with_note(NoteTypeCategories.ENCOUNTER, NoteStates.CONVERTED)
 
     with pytest.raises(ValidationError) as exc_info:
         Appointment(
@@ -507,7 +551,7 @@ def test_appointment_reschedule_rejects_note_that_is_no_longer_an_appointment_no
 @pytest.mark.django_db
 def test_appointment_update_allows_note_that_is_no_longer_an_appointment_note() -> None:
     """Updating in place is still allowed after the appointment's note is checked in."""
-    appointment = _appointment_with_note_category(NoteTypeCategories.ENCOUNTER)
+    appointment = _appointment_with_note(NoteTypeCategories.ENCOUNTER, NoteStates.CONVERTED)
 
     effect = Appointment(
         instance_id=str(appointment.id), meeting_link="https://new-link.com"
