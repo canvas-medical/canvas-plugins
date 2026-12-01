@@ -1,6 +1,344 @@
 # CHANGELOG
 
 
+## v1.26.1 (2026-11-30)
+
+### Bug Fixes
+
+- Send the page a plugin prints in a POST body to web-to-pdf
+  ([#2048](https://github.com/canvas-medical/canvas-plugins/pull/2048),
+  [`b7ea9bd`](https://github.com/canvas-medical/canvas-plugins/commit/b7ea9bdbb8f242fe5a8ccb874eb495a63010c3eb))
+
+- **data**: Keep refill requests in the queue until a sent response answers them
+  ([#2033](https://github.com/canvas-medical/canvas-plugins/pull/2033),
+  [`992219f`](https://github.com/canvas-medical/canvas-plugins/commit/992219f5dfbb0a4dbc035014f94d6a35c3828952))
+
+
+## v1.26.0 (2026-11-27)
+
+### Features
+
+- Add a tool that structures a visit transcript into note sections
+  ([#2045](https://github.com/canvas-medical/canvas-plugins/pull/2045),
+  [`651aeec`](https://github.com/canvas-medical/canvas-plugins/commit/651aeec56b3385c1606dd4a1b39335e6ddb9a318))
+
+
+## v1.25.0 (2026-11-27)
+
+### Features
+
+- Add a tool that identifies the role of each voice in a visit transcript
+  ([#2046](https://github.com/canvas-medical/canvas-plugins/pull/2046),
+  [`16d06ae`](https://github.com/canvas-medical/canvas-plugins/commit/16d06ae97e71b271561f934cf4567e55c2845821))
+
+
+## v1.24.0 (2026-11-27)
+
+### Features
+
+- **data**: Expose protocol snooze reasons in the data module (KOALA-8708)
+  ([#2044](https://github.com/canvas-medical/canvas-plugins/pull/2044),
+  [`370e973`](https://github.com/canvas-medical/canvas-plugins/commit/370e973d21165ee68727a1b3bad05c58616ff869))
+
+
+## v1.23.0 (2026-11-27)
+
+### Features
+
+- **cli**: Check the files a deploy pushes for credentials
+  ([#2001](https://github.com/canvas-medical/canvas-plugins/pull/2001),
+  [`6e0b36f`](https://github.com/canvas-medical/canvas-plugins/commit/6e0b36f46c77ab89b2e133af46d12625d5b9a557))
+
+- **data**: Expose role groups and credit card charges in the data module (KOALA-8709)
+  ([#2043](https://github.com/canvas-medical/canvas-plugins/pull/2043),
+  [`64c800a`](https://github.com/canvas-medical/canvas-plugins/commit/64c800a1f5cca60801a04237a81df7b0f425d383))
+
+
+## v1.22.1 (2026-11-25)
+
+### Bug Fixes
+
+- **sandbox**: Hide other plugins' custom model reverse relations from model metadata (KOALA-8650)
+  ([#2039](https://github.com/canvas-medical/canvas-plugins/pull/2039),
+  [`15553b1`](https://github.com/canvas-medical/canvas-plugins/commit/15553b1d3319ceb9f31da4d90d01d815688f6ffb))
+
+
+## v1.22.0 (2026-11-25)
+
+### Features
+
+- **data**: Expose appointment reminders and reminder configuration in the data module (KOALA-8625)
+  ([#2031](https://github.com/canvas-medical/canvas-plugins/pull/2031),
+  [`f89dd1d`](https://github.com/canvas-medical/canvas-plugins/commit/f89dd1d69efa604b0ea2fe232a6ce1ef11b19757))
+
+
+## v1.21.0 (2026-11-25)
+
+### Features
+
+- **data**: Expose Health Gorilla lab account numbers in the data module (KOALA-8653)
+  ([#2037](https://github.com/canvas-medical/canvas-plugins/pull/2037),
+  [`c0ca185`](https://github.com/canvas-medical/canvas-plugins/commit/c0ca185a3f11966cc174470e090071a4b2aef18e))
+
+
+## v1.20.0 (2026-11-25)
+
+### Bug Fixes
+
+- Quote custom model table and column names in generated ddl
+  ([#2034](https://github.com/canvas-medical/canvas-plugins/pull/2034),
+  [`eba29d1`](https://github.com/canvas-medical/canvas-plugins/commit/eba29d10ecc0b94cf216adb005475e6838e14268))
+
+- **cli**: Reconnect canvas logs after a dropped connection
+  ([#2041](https://github.com/canvas-medical/canvas-plugins/pull/2041),
+  [`4d83e3f`](https://github.com/canvas-medical/canvas-plugins/commit/4d83e3f5decc81afd9b8defe0d9239e9d90abf8c))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+- Add questionnaire tools for agents
+  ([#2042](https://github.com/canvas-medical/canvas-plugins/pull/2042),
+  [`061adf3`](https://github.com/canvas-medical/canvas-plugins/commit/061adf3aec6fd831ff3091c24500a71edbd063e0))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+- Present a client certificate for mutual TLS from Http
+  ([#2030](https://github.com/canvas-medical/canvas-plugins/pull/2030),
+  [`9be42b3`](https://github.com/canvas-medical/canvas-plugins/commit/9be42b31eb591488f5f320a020d314c0c91ed234))
+
+- **cli**: Warn when a query runs once per item of a loop
+  ([#2032](https://github.com/canvas-medical/canvas-plugins/pull/2032),
+  [`028ff89`](https://github.com/canvas-medical/canvas-plugins/commit/028ff89c5ed26a6af76fabc44f876c373c21c218))
+
+
+## v1.19.0 (2026-11-24)
+
+### Features
+
+- Accept a catalog video named by its mp4's sha256
+  ([#2029](https://github.com/canvas-medical/canvas-plugins/pull/2029),
+  [`cc76fdb`](https://github.com/canvas-medical/canvas-plugins/commit/cc76fdb43456789d3f60aa930ef97591cecc8ab2))
+
+- Refuse plugin routes that admit every caller, and report them at load
+  ([#1993](https://github.com/canvas-medical/canvas-plugins/pull/1993),
+  [`12c7180`](https://github.com/canvas-medical/canvas-plugins/commit/12c718092883695bd9a960e9eb60f930eda3bab5))
+
+Co-authored-by: Beau Gunderson <beau@beaugunderson.com>
+
+- **cli**: Stop validation when a shipped file holds a live-format credential
+  ([#1994](https://github.com/canvas-medical/canvas-plugins/pull/1994),
+  [`9862b93`](https://github.com/canvas-medical/canvas-plugins/commit/9862b93b401afb381d593eb8ad62943e19920f24))
+
+- **data**: Add the electronic lab channel to integration tasks (KOALA-8652)
+  ([#2036](https://github.com/canvas-medical/canvas-plugins/pull/2036),
+  [`2e4fc5a`](https://github.com/canvas-medical/canvas-plugins/commit/2e4fc5a4c0352ebce2e7b50f40e92a78fe2d2889))
+
+
+## v1.18.0 (2026-11-23)
+
+### Features
+
+- Add structured output and effort to sub-agents and the tool loop
+  ([#2018](https://github.com/canvas-medical/canvas-plugins/pull/2018),
+  [`3a2893f`](https://github.com/canvas-medical/canvas-plugins/commit/3a2893fa45e1aaf2bf7c8379b21e7fc7e5b054a1))
+
+
+## v1.17.0 (2026-11-23)
+
+### Features
+
+- **data**: Expose questionnaire results and interview details in the data module (KOALA-8563)
+  ([#2025](https://github.com/canvas-medical/canvas-plugins/pull/2025),
+  [`9c2c5f3`](https://github.com/canvas-medical/canvas-plugins/commit/9c2c5f395dd498983c84e6bec6422ccd61eb85c1))
+
+
+## v1.16.0 (2026-11-23)
+
+### Features
+
+- **data**: Expose population health tables in the data module (KOALA-8565)
+  ([#2026](https://github.com/canvas-medical/canvas-plugins/pull/2026),
+  [`f7b42d5`](https://github.com/canvas-medical/canvas-plugins/commit/f7b42d547bf20d9b838e36c6ffad9739f2f522b2))
+
+
+## v1.15.0 (2026-11-23)
+
+### Chores
+
+- Move ruff to 0.17.4 and keep the selected families on top of its defaults
+  ([#2017](https://github.com/canvas-medical/canvas-plugins/pull/2017),
+  [`8a94b25`](https://github.com/canvas-medical/canvas-plugins/commit/8a94b25e1c2af4f6acaaea287316f614f69cde78))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+### Features
+
+- **data**: Expose document annotations and attached documents in the data module (KOALA-8562)
+  ([#2024](https://github.com/canvas-medical/canvas-plugins/pull/2024),
+  [`5724de9`](https://github.com/canvas-medical/canvas-plugins/commit/5724de990ea1b7b7624f09e1b6fc0869b79329c4))
+
+
+## v1.14.0 (2026-11-20)
+
+### Features
+
+- **data**: Expose the remaining codings and joins in the data module (KOALA-8561)
+  ([#2023](https://github.com/canvas-medical/canvas-plugins/pull/2023),
+  [`379d0df`](https://github.com/canvas-medical/canvas-plugins/commit/379d0df6901b025252a51a844a9a66d43cfbea64))
+
+
+## v1.13.0 (2026-11-20)
+
+### Bug Fixes
+
+- Low-risk bumps for 2 dependencies (critical)
+  ([#2019](https://github.com/canvas-medical/canvas-plugins/pull/2019),
+  [`9ec6df3`](https://github.com/canvas-medical/canvas-plugins/commit/9ec6df3fec0d99323dec21c7d65b9937533ed2b4))
+
+Co-authored-by: themis <security@canvasmedical.com>
+
+### Features
+
+- **data**: Expose claim lifecycle and remittance tables in the data module (KOALA-8485)
+  ([#2022](https://github.com/canvas-medical/canvas-plugins/pull/2022),
+  [`669f075`](https://github.com/canvas-medical/canvas-plugins/commit/669f0756fb67d193784a6b90fcc0f1bd5c482d98))
+
+
+## v1.12.0 (2026-11-20)
+
+### Continuous Integration
+
+- Replace Codecov with diff-cover for coverage
+  ([#1982](https://github.com/canvas-medical/canvas-plugins/pull/1982),
+  [`4d847f1`](https://github.com/canvas-medical/canvas-plugins/commit/4d847f120e5c29fc0ee523a53f9e0eecdc6bd827))
+
+### Features
+
+- **data**: Expose the remaining clinical tables in the data module (KOALA-8484)
+  ([#2021](https://github.com/canvas-medical/canvas-plugins/pull/2021),
+  [`59d5f67`](https://github.com/canvas-medical/canvas-plugins/commit/59d5f67679ec82b0e1c2c71d3f38bea1b5f288dc))
+
+
+## v1.11.0 (2026-11-19)
+
+### Features
+
+- **data**: Expose CarePlan in the data module (KOALA-8482)
+  ([#2020](https://github.com/canvas-medical/canvas-plugins/pull/2020),
+  [`7068f17`](https://github.com/canvas-medical/canvas-plugins/commit/7068f17ce2e682396da4a8c71959fd365b96f151))
+
+
+## v1.10.0 (2026-11-19)
+
+### Features
+
+- **sdk**: Allow UpdateRefillRequest to ignore a refill request (KOALA-8146)
+  ([#2008](https://github.com/canvas-medical/canvas-plugins/pull/2008),
+  [`e0e88b7`](https://github.com/canvas-medical/canvas-plugins/commit/e0e88b754f05b30b2f16a8a9192b195eee8a64fd))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+
+## v1.9.0 (2026-11-19)
+
+### Features
+
+- **data**: Expose the KOALA-7282 models in the data module and wire their FKs (KOALA-7282)
+  ([#2013](https://github.com/canvas-medical/canvas-plugins/pull/2013),
+  [`5a1cf7a`](https://github.com/canvas-medical/canvas-plugins/commit/5a1cf7ae717e9238f268d5072ef947d1c40d514a))
+
+
+## v1.8.0 (2026-11-19)
+
+### Bug Fixes
+
+- Low-risk bumps for 3 dependencies (critical)
+  ([#2016](https://github.com/canvas-medical/canvas-plugins/pull/2016),
+  [`4b9a099`](https://github.com/canvas-medical/canvas-plugins/commit/4b9a0994c89c0d2ebf756bb462565ab06c5924a0))
+
+Co-authored-by: themis <security@canvasmedical.com>
+
+### Features
+
+- Add effect and events for refill requests
+  ([#1801](https://github.com/canvas-medical/canvas-plugins/pull/1801),
+  [`bb02736`](https://github.com/canvas-medical/canvas-plugins/commit/bb027368a4dd07c076b17a072a227911117694a2))
+
+
+## v1.7.0 (2026-11-19)
+
+### Chores
+
+- Bump urllib3 (high, major) ([#2015](https://github.com/canvas-medical/canvas-plugins/pull/2015),
+  [`5cded94`](https://github.com/canvas-medical/canvas-plugins/commit/5cded9421b98b80e561f488cd282b77a5fce2a3a))
+
+Co-authored-by: themis <security@canvasmedical.com>
+
+### Features
+
+- **data**: Expose ServiceRequest in the data module (KOALA-8457)
+  ([#2012](https://github.com/canvas-medical/canvas-plugins/pull/2012),
+  [`a441be5`](https://github.com/canvas-medical/canvas-plugins/commit/a441be54b93be31567ed415ddf79d0e00d69b429))
+
+
+## v1.6.0 (2026-11-18)
+
+### Features
+
+- Let approximate-date command fields take a year or a month
+  ([#2010](https://github.com/canvas-medical/canvas-plugins/pull/2010),
+  [`f6c7958`](https://github.com/canvas-medical/canvas-plugins/commit/f6c795877099c17207a7d3662b119b9d08f0a6c0))
+
+
+## v1.5.0 (2026-11-18)
+
+### Features
+
+- **data**: Expose codings of exposed clinical models in the data module (KOALA-8454)
+  ([#2011](https://github.com/canvas-medical/canvas-plugins/pull/2011),
+  [`9a2c786`](https://github.com/canvas-medical/canvas-plugins/commit/9a2c7863d3c3d9798cd9bc5c136ea76f17beea94))
+
+
+## v1.4.0 (2026-11-18)
+
+### Features
+
+- Let plugins start, edit and delete Approve Refill and Deny Refill cards
+  ([#2006](https://github.com/canvas-medical/canvas-plugins/pull/2006),
+  [`861edf0`](https://github.com/canvas-medical/canvas-plugins/commit/861edf0c1d33b120d38cd3b0fd59e36211a49816))
+
+
+## v1.3.2 (2026-11-18)
+
+### Bug Fixes
+
+- **sdk**: Serve extension-less documents with their type and a matching filename
+  ([#2007](https://github.com/canvas-medical/canvas-plugins/pull/2007),
+  [`4366fe0`](https://github.com/canvas-medical/canvas-plugins/commit/4366fe0df6f474ce45b040a44975861090cd9931))
+
+
+## v1.3.1 (2026-11-17)
+
+### Bug Fixes
+
+- Match CPT and HCPCS Level II codes in BillingLineItem.find()
+  ([#2004](https://github.com/canvas-medical/canvas-plugins/pull/2004),
+  [`7c0f9da`](https://github.com/canvas-medical/canvas-plugins/commit/7c0f9daa33b2d4381ce8adf16030d6e6c63d22d5))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- Support Claude Opus 5.5 in the Anthropic LLM client
+  ([#1905](https://github.com/canvas-medical/canvas-plugins/pull/1905),
+  [`5a76813`](https://github.com/canvas-medical/canvas-plugins/commit/5a76813703902434c20fef8d65a4a4a684e2d011))
+
+- **plugin_runner**: Keep serving for a drain window after SIGTERM
+  ([#1990](https://github.com/canvas-medical/canvas-plugins/pull/1990),
+  [`d88b16e`](https://github.com/canvas-medical/canvas-plugins/commit/d88b16e4e98f1554ef07c86bd714c1c885d4fca4))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
 ## v1.3.0 (2026-11-14)
 
 ### Chores
