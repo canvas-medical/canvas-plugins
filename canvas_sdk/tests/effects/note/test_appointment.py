@@ -37,8 +37,9 @@ def mock_db_queries() -> Generator[dict[str, MagicMock]]:
         mock_staff.filter.return_value.exists.return_value = True
         mock_patient.filter.return_value.exists.return_value = True
         mock_appointment.filter.return_value.exists.return_value = True
-        # The appointment's note is still a booked appointment note.
+        # The appointment has a note that is still a booked appointment note.
         mock_appointment.filter.return_value.values_list.return_value.first.return_value = (
+            1,
             NoteTypeCategories.APPOINTMENT,
             NoteStates.BOOKED,
         )
@@ -462,14 +463,21 @@ def test_appointment_reschedule_nonexistent_appointment(
 
 def _appointment_with_note(
     category: NoteTypeCategories,
-    state: NoteStates,
+    state: NoteStates | None,
+    *,
+    linked: bool = True,
 ) -> AppointmentDataModel:
-    """An appointment whose note carries a note type of ``category`` and is in ``state``."""
+    """An appointment whose note carries a note type of ``category`` and is in ``state``.
+
+    ``state=None`` leaves the note with no state, and ``linked=False`` leaves the
+    appointment with no note at all.
+    """
     note = NoteFactory.create(note_type_version=NoteTypeFactory.create(category=category))
-    CurrentNoteStateEvent.objects.create(note=note, state=state)
+    if state is not None:
+        CurrentNoteStateEvent.objects.create(note=note, state=state)
     return AppointmentDataModel.objects.create(
         patient=note.patient,
-        note=note,
+        note=note if linked else None,
         provider=note.provider,
         location=note.location,
         start_time=timezone.now(),
@@ -480,9 +488,11 @@ def _appointment_with_note(
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("state", [NoteStates.BOOKED, NoteStates.REVERTED])
-def test_appointment_reschedule_allows_booked_or_reverted_appointment(state: NoteStates) -> None:
-    """A booked or reverted appointment can be rescheduled."""
+@pytest.mark.parametrize("state", [NoteStates.BOOKED, NoteStates.REVERTED, NoteStates.SCHEDULING])
+def test_appointment_reschedule_allows_booked_reverted_or_scheduling_appointment(
+    state: NoteStates,
+) -> None:
+    """A booked, reverted or scheduling appointment can be rescheduled."""
     appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, state)
 
     effect = Appointment(
@@ -515,7 +525,71 @@ def test_appointment_reschedule_rejects_cancelled_or_no_show_appointment(
 
     errors = exc_info.value.errors()
     assert len(errors) == 1
-    assert f"its note is {label}; only booked or reverted" in errors[0]["msg"]
+    assert (
+        f"its note is {label}; only booked, reverted or scheduling appointments can be "
+        "rescheduled." in errors[0]["msg"]
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("state", "linked", "reason"),
+    [
+        (None, True, "its note has no state"),
+        (NoteStates.BOOKED, False, "it does not have a note"),
+    ],
+)
+def test_appointment_reschedule_rejects_appointment_without_a_note_or_note_state(
+    state: NoteStates | None,
+    linked: bool,
+    reason: str,
+) -> None:
+    """Rescheduling is refused when the appointment has no note, or its note has no state.
+
+    Canvas refuses these reschedules too, so the plugin gets the error back here instead of
+    assuming the reschedule went through.
+    """
+    appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, state, linked=linked)
+
+    with pytest.raises(ValidationError) as exc_info:
+        Appointment(
+            instance_id=str(appointment.id), start_time=datetime.datetime.now()
+        ).reschedule()
+
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert f"cannot be rescheduled because {reason}." in errors[0]["msg"]
+
+
+@pytest.mark.django_db
+def test_appointment_reschedule_names_a_state_this_sdk_does_not_know_by_its_code() -> None:
+    """A note state missing from NoteStates is refused with its raw code in the message."""
+    appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, None)
+    assert appointment.note is not None
+    CurrentNoteStateEvent.objects.create(note=appointment.note, state="ZZZ")
+
+    with pytest.raises(ValidationError) as exc_info:
+        Appointment(
+            instance_id=str(appointment.id), start_time=datetime.datetime.now()
+        ).reschedule()
+
+    errors = exc_info.value.errors()
+    assert len(errors) == 1
+    assert "its note is ZZZ; only booked, reverted or scheduling" in errors[0]["msg"]
+
+
+@pytest.mark.django_db
+def test_appointment_reschedule_of_missing_appointment_reports_only_that_it_does_not_exist() -> (
+    None
+):
+    """A missing appointment gets the "does not exist" error and nothing about its note."""
+    instance_id = str(uuid4())
+
+    with pytest.raises(ValidationError) as exc_info:
+        Appointment(instance_id=instance_id, start_time=datetime.datetime.now()).reschedule()
+
+    messages = [error["msg"] for error in exc_info.value.errors()]
+    assert messages == [f"Appointment with ID {instance_id} does not exist."]
 
 
 @pytest.mark.django_db
