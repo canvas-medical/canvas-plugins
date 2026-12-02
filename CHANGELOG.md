@@ -1,6 +1,34 @@
 # CHANGELOG
 
 
+## v1.29.0 (2026-12-02)
+
+### Features
+
+- **data**: Remove body_site_id from LabOrderSpecimen (KOALA-8744)
+  ([#2049](https://github.com/canvas-medical/canvas-plugins/pull/2049),
+  [`8271714`](https://github.com/canvas-medical/canvas-plugins/commit/827171403ca53d1043e06bf9fd4d2cc402e27f3d))
+
+
+## v1.28.0 (2026-12-02)
+
+### Features
+
+- **agents**: Search_note_text finds a patient's notes by their free text
+  ([#1983](https://github.com/canvas-medical/canvas-plugins/pull/1983),
+  [`aa66111`](https://github.com/canvas-medical/canvas-plugins/commit/aa661116e3f05838fc41f4e7a2b9454d59fa38d6))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+Co-authored-by: aaryanxshah <130312042+aaryanxshah@users.noreply.github.com>
+
+Co-authored-by: Aaryan Shah <toaaryanshah@gmail.com>
+
+- **data**: Remove deprecated interview template, send event, visual finding and suspect HCC models
+  (KOALA-8641) ([#2038](https://github.com/canvas-medical/canvas-plugins/pull/2038),
+  [`196b0f7`](https://github.com/canvas-medical/canvas-plugins/commit/196b0f703c3f1b9dc2c814492cd6491de19de15e))
+
+
 ## v1.27.0 (2026-12-01)
 
 ### Features
