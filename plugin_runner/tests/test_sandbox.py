@@ -3,11 +3,13 @@ import __future__
 import ast
 import builtins
 import copy
+import gc
 import importlib
 import logging
 import re
 import sys
 import types
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -954,6 +956,179 @@ def test_own_custom_model_reverse_relation_is_visible() -> None:
     result = sandbox.execute()["result"]
 
     assert result == {"listed": True, "get_field": "found", "core_relation": True}
+
+
+_STAFF_ACCESSOR_SOURCE = """
+from canvas_sdk.v1.data import Staff
+
+staff = Staff(dbid=1)
+
+try:
+    staff.owner_assignments
+    instance = "found"
+except AttributeError:
+    instance = "missing"
+
+result = {
+    "vars": "owner_assignments" in vars(Staff),
+    "dir": "owner_assignments" in dir(Staff),
+    "getattr": getattr(Staff, "owner_assignments", None) is not None,
+    "hasattr": hasattr(Staff, "owner_assignments"),
+    "hasattr_field": hasattr(staff, "first_name"),
+    "instance": instance,
+    "core_accessor": getattr(Staff, "default_patients", None) is not None,
+}
+"""
+
+
+@pytest.mark.usefixtures("staff_relation_owner")
+def test_other_plugins_custom_model_reverse_accessor_is_hidden() -> None:
+    """Another plugin's CustomModel accessor on a core model class is not readable."""
+    sandbox = _sandbox_from_code(_STAFF_ACCESSOR_SOURCE, "reverse_relation_reader.handlers.handler")
+
+    result = sandbox.execute()["result"]
+
+    assert result == {
+        "vars": False,
+        "dir": False,
+        "getattr": False,
+        "hasattr": False,
+        "hasattr_field": True,
+        "instance": "missing",
+        "core_accessor": True,
+    }
+
+
+@pytest.mark.usefixtures("staff_relation_owner")
+def test_custom_model_registered_after_a_lookup_is_hidden() -> None:
+    """A CustomModel installed after the reader's first lookup is hidden on the next one."""
+    reader = _sandbox_from_code(
+        'from canvas_sdk.v1.data import Staff\nresult = "late_assignments" in vars(Staff)\n',
+        "reverse_relation_reader.handlers.handler",
+    )
+    assert reader.execute()["result"] is False
+
+    late_owner = "late_relation_owner"
+    late_staff = type(
+        "LateStaff",
+        (Staff, ModelExtension),
+        {"__module__": f"{late_owner}.models", "__qualname__": "LateStaff"},
+    )
+    type(
+        "LateAssignment",
+        (CustomModel,),
+        {
+            "__module__": f"{late_owner}.models",
+            "__qualname__": "LateAssignment",
+            "provider": django_models.ForeignKey(
+                late_staff,
+                on_delete=django_models.DO_NOTHING,
+                related_name="late_assignments",
+            ),
+        },
+    )
+    register_plugin_app_config(late_owner)
+    try:
+        assert "late_assignments" in vars(Staff)
+        assert reader.execute()["result"] is False
+    finally:
+        delattr(Staff, "late_assignments")
+        clear_registered_models(late_owner)
+
+
+_LEGACY_STAFF_NAMESPACE_SOURCE = """
+from canvas_sdk.v1.data import Staff
+
+marker = 1
+
+def local_names():
+    inner = 2
+    return sorted(vars())
+
+result = {
+    "vars": "owner_assignments" in vars(Staff),
+    "dict": "owner_assignments" in Staff.__dict__,
+    "private": "_meta" in vars(Staff),
+    "no_argument": "marker" in vars(),
+    "function_locals": local_names(),
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("module_name", "visible"),
+    [
+        ("reverse_relation_reader.handlers.handler", False),
+        (f"{_RELATION_OWNER}.handlers.handler", True),
+    ],
+)
+@pytest.mark.usefixtures("staff_relation_owner")
+def test_legacy_mode_hides_other_plugins_reverse_accessor_from_namespaces(
+    module_name: str, visible: bool
+) -> None:
+    """Legacy `vars()` and `__dict__` hide only another plugin's reverse accessor."""
+    sandbox = _sandbox_from_code(_LEGACY_STAFF_NAMESPACE_SOURCE, module_name)
+    sandbox.mode = SandboxMode.LEGACY_PERMISSIVE
+
+    result = sandbox.execute()["result"]
+
+    assert result == {
+        "vars": visible,
+        "dict": visible,
+        "private": True,
+        "no_argument": True,
+        "function_locals": ["inner"],
+    }
+
+
+def test_reverse_accessor_check_keeps_no_reference_to_a_removed_model() -> None:
+    """Reading another plugin's accessor leaves nothing holding its model once removed."""
+    owner = "removed_relation_owner"
+    parent = type(
+        "RemovedParent",
+        (CustomModel,),
+        {"__module__": f"{owner}.models", "__qualname__": "RemovedParent"},
+    )
+    type(
+        "RemovedChild",
+        (CustomModel,),
+        {
+            "__module__": f"{owner}.models",
+            "__qualname__": "RemovedChild",
+            "parent": django_models.ForeignKey(
+                parent, on_delete=django_models.DO_NOTHING, related_name="children"
+            ),
+        },
+    )
+    register_plugin_app_config(owner)
+    reader = _sandbox_from_code("result = None", "reverse_relation_reader.handlers.handler")
+
+    assert reader._safe_getattr(parent, "children", None) is None
+
+    model = weakref.ref(parent)
+    del parent
+    clear_registered_models(owner)
+    gc.collect()
+
+    assert model() is None
+
+
+@pytest.mark.usefixtures("staff_relation_owner")
+def test_own_custom_model_reverse_accessor_is_readable() -> None:
+    """A plugin reads its own CustomModel accessor on a core model class and instance."""
+    sandbox = _sandbox_from_code(_STAFF_ACCESSOR_SOURCE, f"{_RELATION_OWNER}.handlers.handler")
+
+    result = sandbox.execute()["result"]
+
+    assert result == {
+        "vars": True,
+        "dir": True,
+        "getattr": True,
+        "hasattr": True,
+        "hasattr_field": True,
+        "instance": "found",
+        "core_accessor": True,
+    }
 
 
 @pytest.mark.parametrize(

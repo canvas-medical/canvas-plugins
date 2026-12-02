@@ -428,6 +428,57 @@ class _SafeField:
         return f"<SafeField {object.__getattribute__(self, '_field').name}>"
 
 
+def _is_other_plugins_relation(field: Any, package_name: str) -> bool:
+    """Whether `field` is a reverse relation from another plugin's CustomModel.
+
+    Django lists a reverse relation on the concrete model for every plugin, but its
+    table lives in the owning plugin's schema, outside every other plugin's search path.
+    """
+    # Imported lazily, like this module's other Django and SDK imports.
+    from canvas_sdk.v1.data.base import CustomModel
+
+    related_model = field.related_model
+    return (
+        field.auto_created
+        and not field.concrete
+        and isinstance(related_model, type)
+        and issubclass(related_model, CustomModel)
+        and related_model._meta.app_label != package_name
+    )
+
+
+def _is_other_plugins_accessor(ob: Any, name: str, package_name: str) -> bool:
+    """Whether `name` on a model class or instance is another plugin's reverse accessor.
+
+    Django sets the accessor for such a relation on the core model class, shared by
+    every plugin, so it is hidden here the same way the relation is hidden from `_meta`.
+    The accessor's descriptor names its relation, so nothing needs caching.
+    """
+    cls = ob if isinstance(ob, type) else type(ob)
+    if not _is_model_options(cls.__dict__.get("_meta")):
+        return False
+
+    from django.db.models.fields.related_descriptors import (
+        ManyToManyDescriptor,
+        ReverseManyToOneDescriptor,
+        ReverseOneToOneDescriptor,
+    )
+
+    descriptor = next(
+        (klass.__dict__[name] for klass in cls.__mro__ if name in klass.__dict__), None
+    )
+    relation: Any
+    if isinstance(descriptor, ReverseOneToOneDescriptor):
+        relation = descriptor.related
+    elif isinstance(descriptor, ManyToManyDescriptor) and not descriptor.reverse:
+        return False
+    elif isinstance(descriptor, ReverseManyToOneDescriptor):
+        relation = descriptor.rel
+    else:
+        return False
+    return _is_other_plugins_relation(relation, package_name)
+
+
 class _SafeModelMeta:
     """A read-only view of an SDK model's ``_meta`` for field introspection.
 
@@ -453,29 +504,12 @@ class _SafeModelMeta:
         object.__setattr__(self, "_options", options)
         object.__setattr__(self, "_package_name", package_name)
 
-    def _is_other_plugins_relation(self, field: Any) -> bool:
-        """Whether `field` is a reverse relation from another plugin's CustomModel.
-
-        Django lists a reverse relation on the concrete model for every plugin, but its
-        table lives in the owning plugin's schema, outside every other plugin's search path.
-        """
-        # Imported lazily, like this module's other Django and SDK imports.
-        from canvas_sdk.v1.data.base import CustomModel
-
-        related_model = field.related_model
-        return (
-            field.auto_created
-            and not field.concrete
-            and isinstance(related_model, type)
-            and issubclass(related_model, CustomModel)
-            and related_model._meta.app_label != object.__getattribute__(self, "_package_name")
-        )
-
     def __getattr__(self, name: str) -> Any:
         if name not in _SafeModelMeta.__exports__:
             raise AttributeError(name)
 
         options = object.__getattribute__(self, "_options")
+        package_name = object.__getattribute__(self, "_package_name")
 
         if name == "get_field":
             return self._get_field
@@ -486,7 +520,7 @@ class _SafeModelMeta:
                 for field in options.get_fields(
                     include_parents=include_parents, include_hidden=include_hidden
                 )
-                if not self._is_other_plugins_relation(field)
+                if not _is_other_plugins_relation(field, package_name)
             )
 
         if name in ("concrete_fields", "fields", "local_fields"):
@@ -501,8 +535,9 @@ class _SafeModelMeta:
         from django.core.exceptions import FieldDoesNotExist
 
         options = object.__getattribute__(self, "_options")
+        package_name = object.__getattribute__(self, "_package_name")
         field = options.get_field(field_name)
-        if self._is_other_plugins_relation(field):
+        if _is_other_plugins_relation(field, package_name):
             raise FieldDoesNotExist(f"{options.object_name} has no field named '{field_name}'")
         return _SafeField(field)
 
@@ -1612,7 +1647,7 @@ class Sandbox:
                 "getattr": self._safe_getattr,
                 "setattr": self._safe_setattr,
                 "delattr": self._safe_delattr,
-                "hasattr": builtins.hasattr,
+                "hasattr": self._safe_hasattr,
                 "iter": builtins.iter,
                 "list": builtins.list,
                 "map": builtins.map,
@@ -1627,7 +1662,7 @@ class Sandbox:
                 "staticmethod": builtins.staticmethod,
                 "sum": builtins.sum,
                 "super": builtins.super,
-                "vars": self._safe_vars if self._strict else builtins.vars,
+                "vars": self._safe_vars if self._strict else self._legacy_vars,
                 "extract_exc_frames": _extract_exc_frames,
             },
             "__is_plugin__": True,
@@ -1989,6 +2024,28 @@ class Sandbox:
 
         return raw
 
+    def _legacy_vars(self, *args: Any) -> Any:
+        """`vars` as legacy mode has it, less other plugins' reverse accessors."""
+        if not args:
+            # The caller's namespace, which is what `vars()` returns there.
+            return sys._getframe(1).f_locals
+
+        return self._without_other_plugins_accessors(args[0], builtins.vars(*args))
+
+    def _without_other_plugins_accessors(self, ob: Any, raw: Any) -> Any:
+        """`raw`, a namespace of `ob`, as a copy without other plugins' reverse accessors.
+
+        Returned as it is when it holds none, so it stays the live namespace.
+        """
+        if not isinstance(raw, Mapping):
+            return raw
+        hidden = {
+            key
+            for key in raw
+            if isinstance(key, str) and _is_other_plugins_accessor(ob, key, self.package_name)
+        }
+        return {key: value for key, value in raw.items() if key not in hidden} if hidden else raw
+
     def _external_namespace(self, obj: Any, raw: Mapping[str, Any]) -> dict[str, Any]:
         """Return the part of an outside object's namespace plugin code may see.
 
@@ -1996,7 +2053,11 @@ class Sandbox:
         allowlist entry grants (all public names if this plugin is blessed for it); for an
         object declaring `__exports__`, those names; otherwise the public names.
         """
-        namespace = _public_attributes(dict(raw))
+        namespace = {
+            key: value
+            for key, value in _public_attributes(dict(raw)).items()
+            if not _is_other_plugins_accessor(obj, key, self.package_name)
+        }
 
         if isinstance(obj, types.ModuleType):
             if self._is_blessed_import(obj.__name__):
@@ -2124,6 +2185,16 @@ class Sandbox:
                 return self._external_namespace(_ob, raw)
             return raw
 
+        if name == "__dict__":
+            return self._without_other_plugins_accessors(
+                _ob, _getattr_or_default(_ob, name, default, self.package_name)
+            )
+
+        if _is_other_plugins_accessor(_ob, name, self.package_name):
+            if default is not _NO_DEFAULT:
+                return default
+            raise AttributeError(f"{name!r} is not an attribute of this model")
+
         return _getattr_or_default(_ob, name, default, self.package_name)
 
     def _is_blessed_import(self, module: str) -> bool:
@@ -2158,6 +2229,12 @@ class Sandbox:
         base = ".".join(parts)
 
         return f"{base}.{name}" if name else base
+
+    def _safe_hasattr(self, ob: Any, name: Any) -> bool:
+        """`hasattr`, false for another plugin's reverse accessor, which `getattr` hides."""
+        if isinstance(name, str) and _is_other_plugins_accessor(ob, name, self.package_name):
+            return False
+        return builtins.hasattr(ob, name)
 
     def _safe_setattr(self, ob: Any, name: Any, value: Any) -> None:
         """`setattr`, allowed exactly where `ob.name = value` is."""
@@ -2215,6 +2292,7 @@ class Sandbox:
             if not name.startswith("_")
             and name not in INSPECT_ATTRIBUTES
             and not (self._strict and name in RESTRICTED_METHOD_NAMES)
+            and not _is_other_plugins_accessor(ob, name, self.package_name)
         ]
 
         if isinstance(ob, types.ModuleType) and not (
