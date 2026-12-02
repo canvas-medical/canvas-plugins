@@ -17,10 +17,10 @@ jobs:
     steps:
       - run: echo "Checked on the PR before it joined the merge queue."
 
-  # A PR passes when its body links a Canvas Jira ticket, when it is labeled
-  # "Jira: Not Required", or when a bot opened it. The label is for changes that are
-  # not customer-facing (CI, tests, tooling, dependency bumps) and for outside
-  # contributions, which have no Canvas Jira ticket.
+  # A PR passes when its body links a Canvas Jira ticket or when it is labeled
+  # "Jira: Not Required". The label is for changes that are not customer-facing
+  # (CI, tests, tooling, dependency bumps) and for outside contributions, which
+  # have no Canvas Jira ticket.
   jira-ticket:
     name: Jira ticket linked
     if: github.event_name == 'pull_request'
@@ -30,15 +30,9 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
         run: |
           if jq -e 'index("Jira: Not Required")' <<<"$PR_LABELS" > /dev/null; then
             echo "PR is labeled \"Jira: Not Required\"; no ticket needed."
-            exit 0
-          fi
-
-          if [ "$AUTHOR_TYPE" = "Bot" ]; then
-            echo "PR was opened by a bot; no ticket needed."
             exit 0
           fi
 
