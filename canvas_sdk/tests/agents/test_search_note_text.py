@@ -179,7 +179,7 @@ def test_returns_description_names_exactly_the_fields_it_returns() -> None:
         )
     )
 
-    assert described == returned | {"truncated", "oldest_checked"}
+    assert described == returned | {"truncated", "oldest_checked", "oldest_checked_dbid"}
 
 
 @pytest.mark.django_db
@@ -196,17 +196,26 @@ def test_a_capped_scan_says_so_and_before_reaches_the_older_notes(
     first = _search(patient, text="type")
 
     assert first == [
-        {"truncated": True, "oldest_checked": datetime(2026, 1, 11, tzinfo=UTC).isoformat()}
+        {
+            "truncated": True,
+            "oldest_checked": datetime(2026, 1, 11, tzinfo=UTC).isoformat(),
+            "oldest_checked_dbid": first[-1]["oldest_checked_dbid"],
+        }
     ]
-    second = _search(patient, text="type", before=first[-1]["oldest_checked"])
+    second = _search(
+        patient,
+        text="type",
+        before=first[-1]["oldest_checked"],
+        before_dbid=first[-1]["oldest_checked_dbid"],
+    )
     assert [row["id"] for row in second] == [str(older.id)]
 
 
 @pytest.mark.django_db
-def test_a_cap_inside_one_dates_notes_checks_the_rest_of_that_date(
+def test_a_cap_inside_one_dates_notes_stays_firm_and_the_next_page_skips_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``before`` is exclusive, so the cap's date is finished on the page that reached it."""
+    """The marker's dbid resumes inside the capped date, so the cap never stretches to finish it."""
     monkeypatch.setattr(STANDARD_TOOLS_MODULE, "SEARCH_NOTE_TEXT_MAX_CANDIDATES", 2)
     patient = PatientFactory.create()
     target = _note(patient, 11, "Type 2 diabetes, stable.")
@@ -214,13 +223,33 @@ def test_a_cap_inside_one_dates_notes_checks_the_rest_of_that_date(
         _note(patient, 11, "Knee exam unchanged.")
     _note(patient, 1, "Knee exam unchanged.")
 
-    rows = _search(patient, text="type")
+    first = _search(patient, text="type")
 
-    assert [row["id"] for row in rows[:-1]] == [str(target.id)]
-    assert rows[-1] == {
-        "truncated": True,
-        "oldest_checked": datetime(2026, 1, 11, tzinfo=UTC).isoformat(),
-    }
+    assert [set(row) for row in first] == [{"truncated", "oldest_checked", "oldest_checked_dbid"}]
+    second = _search(
+        patient,
+        text="type",
+        before=first[0]["oldest_checked"],
+        before_dbid=first[0]["oldest_checked_dbid"],
+    )
+    assert [row["id"] for row in second] == [str(target.id)]
+
+
+@pytest.mark.django_db
+def test_find_notes_filters_narrow_the_search() -> None:
+    """``state`` and ``since`` apply as in find_notes, before the text check."""
+    patient = PatientFactory.create()
+    old = _note(patient, 2, "Chest pain.")
+    signed = _note(patient, 20, "Chest pain again.")
+    CurrentNoteStateEvent.objects.create(note=signed, state=NoteStates.SIGNED)
+    _note(patient, 21, "Chest pain, still open.")
+
+    assert [row["id"] for row in _search(patient, text="chest pain", state="SGN")] == [
+        str(signed.id)
+    ]
+    assert str(old.id) not in [
+        row["id"] for row in _search(patient, text="pain", since="2026-01-10")
+    ]
 
 
 @pytest.mark.django_db
@@ -301,6 +330,7 @@ def test_a_word_whose_lowercase_changes_length_still_matches() -> None:
         ({"limit": 0}, "limit: 0 is less than the minimum of 1"),
         ({"limit": "many"}, "limit: 'many' is not of type 'integer'"),
         ({"before": "last week"}, "`before` must be an ISO 8601 date"),
+        ({"before_dbid": 5}, "'before' is a dependency of 'before_dbid'"),
     ],
 )
 def test_an_unreadable_argument_is_refused_by_name(

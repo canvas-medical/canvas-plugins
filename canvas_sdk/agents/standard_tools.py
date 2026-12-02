@@ -992,6 +992,54 @@ def _provider_name(note: Any) -> str | None:
     return full or None
 
 
+_NOTE_FILTERS = {
+    "state": FilterSpec(
+        type="string",
+        description=(
+            "Restrict to notes in a specific lifecycle state. "
+            "Three-letter NoteStates code — pick from the enum. "
+            "Filters on the canonical current state, not the note's "
+            "initial state. Common values: 'NEW' (created/open), "
+            "'LKD' (locked), 'ULK' (unlocked), 'SGN' (signed). Deleted notes "
+            "are never listed."
+        ),
+        enum=[value for value in _NOTE_STATE_VALUES if value != NoteStates.DELETED],
+        apply=lambda qs, v: qs.filter(current_state__state=v),
+    ),
+    "note_type": FilterSpec(
+        type="string",
+        description=(
+            "Restrict to notes whose category matches. Broad bucket "
+            "from NoteTypeCategories (the canonical category enum). "
+            "Common values: 'encounter' (catch-all for in-person / "
+            "telehealth / phone / video / home / lab visits), "
+            "'inpatient', 'review' (chart review), 'message', "
+            "'letter', 'appointment'. For a more specific match like "
+            "'Telehealth' vs 'Office visit' (both encounter), use "
+            "`note_type_name_contains`."
+        ),
+        enum=_NOTE_TYPE_CATEGORY_VALUES,
+        apply=lambda qs, v: qs.filter(note_type_version__category=v),
+    ),
+    "note_type_name_contains": FilterSpec(
+        type="string",
+        description=(
+            "Case-insensitive substring match on the note type's "
+            "display name (e.g., 'Telehealth', 'Office visit', "
+            "'Chart review', 'Home visit'). More granular than "
+            "`note_type` — use to disambiguate within a category."
+        ),
+        apply=lambda qs, v: qs.filter(note_type_version__name__icontains=v),
+    ),
+    "since": FilterSpec(
+        type="string",
+        format="date",
+        description=("ISO 8601 date. Only return notes with datetime_of_service >= this value."),
+        apply=lambda qs, v: qs.filter(datetime_of_service__gte=v),
+    ),
+}
+
+
 @standard_tools.filter_search_tool(
     name="find_notes",
     description=(
@@ -1001,60 +1049,15 @@ def _provider_name(note: Any) -> str | None:
         "(Unlocked), 'SGN' (Signed)), `datetime_of_service`, and "
         "`provider_name`. Filter by `state` to find open vs locked notes, "
         "by `note_type` to scope to a category, or by `since` to look at "
-        "recent history only. Defaults to most-recent-first."
+        "recent history only. Defaults to most-recent-first. To find a note by what it "
+        "says ('the note that mentions chest pain'), use search_note_text instead of "
+        "reading notes one by one."
     ),
     # A deleted note is out of the chart, often because it was on the wrong patient.
     queryset_factory=lambda args, pid: Note.objects.filter(patient__id=pid).exclude(
         current_state__state=NoteStates.DELETED
     ),
-    filters={
-        "state": FilterSpec(
-            type="string",
-            description=(
-                "Restrict to notes in a specific lifecycle state. "
-                "Three-letter NoteStates code — pick from the enum. "
-                "Filters on the canonical current state, not the note's "
-                "initial state. Common values: 'NEW' (created/open), "
-                "'LKD' (locked), 'ULK' (unlocked), 'SGN' (signed). Deleted notes "
-                "are never listed."
-            ),
-            enum=[value for value in _NOTE_STATE_VALUES if value != NoteStates.DELETED],
-            apply=lambda qs, v: qs.filter(current_state__state=v),
-        ),
-        "note_type": FilterSpec(
-            type="string",
-            description=(
-                "Restrict to notes whose category matches. Broad bucket "
-                "from NoteTypeCategories (the canonical category enum). "
-                "Common values: 'encounter' (catch-all for in-person / "
-                "telehealth / phone / video / home / lab visits), "
-                "'inpatient', 'review' (chart review), 'message', "
-                "'letter', 'appointment'. For a more specific match like "
-                "'Telehealth' vs 'Office visit' (both encounter), use "
-                "`note_type_name_contains`."
-            ),
-            enum=_NOTE_TYPE_CATEGORY_VALUES,
-            apply=lambda qs, v: qs.filter(note_type_version__category=v),
-        ),
-        "note_type_name_contains": FilterSpec(
-            type="string",
-            description=(
-                "Case-insensitive substring match on the note type's "
-                "display name (e.g., 'Telehealth', 'Office visit', "
-                "'Chart review', 'Home visit'). More granular than "
-                "`note_type` — use to disambiguate within a category."
-            ),
-            apply=lambda qs, v: qs.filter(note_type_version__name__icontains=v),
-        ),
-        "since": FilterSpec(
-            type="string",
-            format="date",
-            description=(
-                "ISO 8601 date. Only return notes with datetime_of_service >= this value."
-            ),
-            apply=lambda qs, v: qs.filter(datetime_of_service__gte=v),
-        ),
-    },
+    filters=_NOTE_FILTERS,
     ordering=("-datetime_of_service",),
     # current_state is a reverse OneToOne (per CurrentNoteStateEvent.note)
     # — use select_related so each row's state is fetched in the same
@@ -1352,6 +1355,16 @@ def _match_snippet(text: str, phrase: re.Pattern[str], first_word: re.Pattern[st
     return f"{'…' if begin > 0 else ''}{snippet}{'…' if end < len(text) else ''}"
 
 
+def _filter_property(spec: FilterSpec) -> dict[str, Any]:
+    """The JSON Schema property a hand-written tool advertises for a :class:`FilterSpec`."""
+    prop: dict[str, Any] = {"type": spec.type, "description": spec.description}
+    if spec.format:
+        prop["format"] = spec.format
+    if spec.enum is not None:
+        prop["enum"] = list(spec.enum)
+    return prop
+
+
 @standard_tools.tool(
     name="search_note_text",
     description=(
@@ -1361,12 +1374,14 @@ def _match_snippet(text: str, phrase: re.Pattern[str], first_word: re.Pattern[st
         "never finds 'year'; a word of one or two characters matches only itself), in any "
         "order and any case, newest first, each with a snippet around the match; deleted "
         "notes are left out. Searches only the title and the narrative the clinician typed; "
-        "structured commands are read with get_note_content. Use the row's `id` with "
+        "structured commands are read with get_note_content. Takes find_notes' state, "
+        "note_type, note_type_name_contains and since filters. Use the row's `id` with "
         "get_note_content to read the whole note."
     ),
     input_schema={
         "type": "object",
         "properties": {
+            **{name: _filter_property(spec) for name, spec in _NOTE_FILTERS.items()},
             "text": {
                 "type": "string",
                 "description": (
@@ -1386,11 +1401,21 @@ def _match_snippet(text: str, phrase: re.Pattern[str], first_word: re.Pattern[st
                 "type": "string",
                 "description": (
                     "Only notes dated before this ISO 8601 date or date and time. Pass a "
-                    "truncated result's oldest_checked here to search further back."
+                    "truncated result's oldest_checked here, and its oldest_checked_dbid as "
+                    "before_dbid, to search further back."
+                ),
+            },
+            "before_dbid": {
+                "type": "integer",
+                "minimum": 1,
+                "description": (
+                    "With before, also keep notes dated exactly before whose dbid is below "
+                    "this one. Pass a truncated result's oldest_checked_dbid."
                 ),
             },
         },
         "required": ["text"],
+        "dependentRequired": {"before_dbid": ["before"]},
     },
     categories=("clinical_reads",),
     cites="Note",
@@ -1400,10 +1425,10 @@ def _match_snippet(text: str, phrase: re.Pattern[str], first_word: re.Pattern[st
         "the note's text around the match. Empty when no checked note mentions every word. "
         f"At most the newest {SEARCH_NOTE_TEXT_MAX_CANDIDATES} notes that might match are "
         "checked; when older ones were left unchecked, a last element follows the rows with "
-        "`truncated` true and `oldest_checked`, the ISO 8601 date of the oldest note checked. "
-        "An empty "
-        "or short result is then not evidence that no note mentions the words: call again "
-        "with before set to `oldest_checked`, or add a word."
+        "`truncated` true, `oldest_checked`, the ISO 8601 date of the oldest note checked, and "
+        "`oldest_checked_dbid`, that note's dbid. An empty or short result is then not "
+        "evidence that no note mentions the words: call again with before set to "
+        "`oldest_checked` and before_dbid to `oldest_checked_dbid`, or add a word."
     ),
 )
 def _search_note_text(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1422,12 +1447,19 @@ def _search_note_text(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> list
         )
     limit = int(arguments.get("limit", SEARCH_NOTE_TEXT_DEFAULT_LIMIT))
     before = _search_before(arguments.get("before"))
+    before_dbid = arguments.get("before_dbid")
 
     notes = Note.objects.filter(patient__id=patient_id).exclude(
         current_state__state=NoteStates.DELETED
     )
+    for name, spec in _NOTE_FILTERS.items():
+        if spec.apply is not None and arguments.get(name):
+            notes = spec.apply(notes, arguments[name])
     if before is not None:
-        notes = notes.filter(datetime_of_service__lt=before)
+        earlier = Q(datetime_of_service__lt=before)
+        if before_dbid is not None:
+            earlier |= Q(datetime_of_service=before, dbid__lt=before_dbid)
+        notes = notes.filter(earlier)
     for word in words:
         notes = notes.filter(Q(body__icontains=word) | Q(title__icontains=word))
     candidates = notes.only("title", "body", "datetime_of_service").order_by(
@@ -1437,35 +1469,18 @@ def _search_note_text(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> list
     word_patterns = [_word_pattern([word]) for word in words]
     phrase = _word_pattern(words)
     snippets: dict[int, str] = {}
-
-    def reached_limit(note: Any) -> bool:
-        text = _note_text(note)
-        if all(pattern.search(text) for pattern in word_patterns):
-            snippets[note.dbid] = _match_snippet(text, phrase, word_patterns[0])
-        return len(snippets) == limit
-
     last_checked: Any = None
     truncated = False
     for checked, note in enumerate(candidates.iterator(chunk_size=SEARCH_NOTE_TEXT_CHUNK_SIZE)):
         if checked == SEARCH_NOTE_TEXT_MAX_CANDIDATES:
             truncated = True
-            if note.datetime_of_service == last_checked.datetime_of_service:
-                # `before` is exclusive, so a page that stops inside one date's notes
-                # checks the rest of that date, or the next page would skip them.
-                same_date = notes.filter(
-                    datetime_of_service=last_checked.datetime_of_service,
-                    dbid__lt=last_checked.dbid,
-                ).only("title", "body", "datetime_of_service")
-                for tied in same_date.order_by("-dbid").iterator(
-                    chunk_size=SEARCH_NOTE_TEXT_CHUNK_SIZE
-                ):
-                    if reached_limit(tied):
-                        break
             break
         last_checked = note
-        if reached_limit(note):
-            break
-    oldest_checked = last_checked.datetime_of_service if last_checked else None
+        text = _note_text(note)
+        if all(pattern.search(text) for pattern in word_patterns):
+            snippets[note.dbid] = _match_snippet(text, phrase, word_patterns[0])
+            if len(snippets) == limit:
+                break
 
     by_dbid: dict[int, Any] = {}
     if snippets:
@@ -1482,7 +1497,8 @@ def _search_note_text(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> list
         rows.append(
             {
                 "truncated": True,
-                "oldest_checked": oldest_checked.isoformat() if oldest_checked else None,
+                "oldest_checked": last_checked.datetime_of_service.isoformat(),
+                "oldest_checked_dbid": last_checked.dbid,
             }
         )
     return rows
