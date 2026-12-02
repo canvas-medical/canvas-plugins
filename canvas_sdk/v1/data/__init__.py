@@ -17,6 +17,7 @@ from .appointment import (
     AppointmentExternalIdentifier,
     AppointmentLabel,
     AppointmentMetadata,
+    AppointmentReminder,
     AppointmentScheduledTogether,
 )
 from .assessment import Assessment
@@ -33,7 +34,7 @@ from .base import (
     proxy_field,
 )
 from .billing import BillingLineItem, BillingLineItemModifier
-from .business_line import BusinessLine
+from .business_line import BusinessLine, BusinessLineSetting
 from .calendar import Calendar, Event
 from .cancel_prescription import CancelPrescription, CancelPrescriptionStatus
 from .cancel_prescription_response import CancelPrescriptionResponse
@@ -184,6 +185,9 @@ from .lab import (
     LabValue,
     LabValueCoding,
     LabValuePerformer,
+    PracticeLocationLabAccountNumber,
+    StaffLabAccountNumber,
+    StaffLabAccountNumberStaff,
 )
 from .letter import (
     Language,
@@ -228,7 +232,12 @@ from .observation import (
     ObservationComponentValueCoding,
     ObservationValueCoding,
 )
-from .organization import Organization, OrganizationAddress, OrganizationContactPoint
+from .organization import (
+    Organization,
+    OrganizationAddress,
+    OrganizationContactPoint,
+    OrganizationSetting,
+)
 from .organizational_entity import OrganizationalEntity
 from .patient import (
     ContactCategory,
@@ -256,7 +265,7 @@ from .patient_consent import (
 )
 from .patient_group import PatientGroup, PatientGroupMember
 from .payment_card import PaymentCard
-from .payment_collection import PaymentCollection
+from .payment_collection import CreditCardCharge, CreditCardChargeState, PaymentCollection
 from .payor_specific_charge import PayorSpecificCharge
 from .plan import Plan
 from .plugin_command import PluginCommand
@@ -264,9 +273,6 @@ from .population_health import (
     Campaign,
     Intervention,
     InterventionPatient,
-    SuspectHCC,
-    SuspectHCCKind,
-    SuspectHCCStatus,
 )
 from .portal_access_grant import PortalAccessGrant, PortalAccessLevel
 from .portal_invitation import (
@@ -303,17 +309,13 @@ from .prescription_change import (
 )
 from .procedure import Procedure, ProcedureCoding, ProcedureStatus
 from .protocol_current import ProtocolCurrent
-from .protocol_override import ProtocolOverride
+from .protocol_override import ProtocolOverride, ProtocolOverrideSnoozeReason
 from .provenance import Provenance
 from .questionnaire import (
     Interview,
     InterviewQuestionnaireMap,
     InterviewQuestionResponse,
-    InterviewSendEvent,
     InterviewSkippedQuestion,
-    InterviewTemplate,
-    InterviewTemplateQuestionnaireMap,
-    InterviewVisualFinding,
     Question,
     QuestionEnablementCondition,
     Questionnaire,
@@ -340,6 +342,7 @@ from .remove_allergy_event import RemoveAllergyEvent
 from .remove_past_medical_history_event import RemovePastMedicalHistoryEvent
 from .report import Report
 from .resolve_condition_event import ResolveConditionEvent
+from .role import AuthGroup, Role, RoleGroup, RoleGroupGroup
 from .service_provider import ServiceProvider
 from .service_request import (
     ServiceRequest,
@@ -397,6 +400,7 @@ __all__ = __exports__ = (
     "AppointmentMetadata",
     "AppointmentExternalIdentifier",
     "AppointmentLabel",
+    "AppointmentReminder",
     "AppointmentScheduledTogether",
     "AllergyIntolerance",
     "AllergyIntoleranceCoding",
@@ -405,6 +409,7 @@ __all__ = __exports__ = (
     "Assessment",
     "Authorization",
     "AuthorizationDiagnosisCode",
+    "AuthGroup",
     "AttributeHub",
     "BannerAlert",
     "BasePosting",
@@ -413,6 +418,7 @@ __all__ = __exports__ = (
     "BillingLineItem",
     "BillingLineItemModifier",
     "BusinessLine",
+    "BusinessLineSetting",
     "BulkPatientPosting",
     "Calendar",
     "CancelPrescription",
@@ -476,6 +482,8 @@ __all__ = __exports__ = (
     "CustomModel",
     "CoveragePosting",
     "CreateCodingGapEvent",
+    "CreditCardCharge",
+    "CreditCardChargeState",
     "CurrentNoteStateEvent",
     "DeferCodingGapEvent",
     "DetectedIssue",
@@ -561,11 +569,7 @@ __all__ = __exports__ = (
     "Interview",
     "InterviewQuestionnaireMap",
     "InterviewQuestionResponse",
-    "InterviewSendEvent",
     "InterviewSkippedQuestion",
-    "InterviewTemplate",
-    "InterviewTemplateQuestionnaireMap",
-    "InterviewVisualFinding",
     "Invoice",
     "InvoiceClaim",
     "LabOrder",
@@ -634,6 +638,7 @@ __all__ = __exports__ = (
     "Organization",
     "OrganizationAddress",
     "OrganizationContactPoint",
+    "OrganizationSetting",
     "OrganizationalEntity",
     "ContactCategory",
     "Patient",
@@ -667,9 +672,6 @@ __all__ = __exports__ = (
     "Campaign",
     "Intervention",
     "InterventionPatient",
-    "SuspectHCC",
-    "SuspectHCCKind",
-    "SuspectHCCStatus",
     "PortalAccessGrant",
     "PortalAccessLevel",
     "PortalInvitation",
@@ -678,6 +680,7 @@ __all__ = __exports__ = (
     "PracticeLocation",
     "PracticeLocationAddress",
     "PracticeLocationContactPoint",
+    "PracticeLocationLabAccountNumber",
     "PracticeLocationSetting",
     "Prescription",
     "PrescriptionChangeRequest",
@@ -694,6 +697,7 @@ __all__ = __exports__ = (
     "ProcedureStatus",
     "ProtocolCurrent",
     "ProtocolOverride",
+    "ProtocolOverrideSnoozeReason",
     "Provenance",
     "Question",
     "QuestionEnablementCondition",
@@ -720,6 +724,9 @@ __all__ = __exports__ = (
     "RemovePastMedicalHistoryEvent",
     "Report",
     "ResolveConditionEvent",
+    "Role",
+    "RoleGroup",
+    "RoleGroupGroup",
     "ResponseOption",
     "ResponseOptionSet",
     "RemarkCode",
@@ -740,6 +747,8 @@ __all__ = __exports__ = (
     "StaffContactPoint",
     "StaffExternalIdentifier",
     "StaffIdentityVerification",
+    "StaffLabAccountNumber",
+    "StaffLabAccountNumberStaff",
     "StaffLicense",
     "StaffMetadata",
     "StaffPhoto",

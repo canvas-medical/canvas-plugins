@@ -102,6 +102,7 @@ from plugin_runner.installation import (
     register_plugin_app_config,
     uninstall_plugin,
 )
+from plugin_runner.open_routes import find_open_routes
 from plugin_runner.sandbox import EvaluatedModules, Sandbox, SandboxMode, sandbox_from_module
 from plugin_runner.sandbox_allowlists import (
     AllowlistUnavailable,
@@ -109,6 +110,7 @@ from plugin_runner.sandbox_allowlists import (
     is_always_legacy,
 )
 from plugin_runner.sandbox_compatibility import find_legacy_constructs
+from plugin_runner.sentry import without_frame_locals
 from plugin_runner.usage import permitted_usage, usage_units
 from settings import (
     CHANNEL_NAME,
@@ -428,15 +430,6 @@ def _stream_progress(
     return outcome[0] if outcome else _AgentExecution(failure=EventResponse(success=False))
 
 
-def _without_frame_locals(event: Any, hint: Any) -> Any:
-    """A Sentry event with every stack frame's local variables removed."""
-    for kind in ("exception", "threads"):
-        for value in (event.get(kind) or {}).get("values") or []:
-            for frame in (value.get("stacktrace") or {}).get("frames") or []:
-                frame.pop("vars", None)
-    return event
-
-
 def _with_type_only(run_id: str) -> Callable[[Any, Any], Any]:
     """An event processor replacing each exception's message with its type and ``run_id``,
     and dropping the event's breadcrumbs.
@@ -466,7 +459,7 @@ def _report_agent_exception(message: str, exc: BaseException, run_id: str) -> No
     # An isolation scope, since that is where breadcrumbs are kept: the publish of this
     # traceback is discarded with it rather than left for the process's next event.
     with sentry_sdk.isolation_scope() as scope:
-        scope.add_event_processor(_without_frame_locals)
+        scope.add_event_processor(without_frame_locals)
         scope.add_event_processor(_with_type_only(run_id))
         log.exception(message)
         sentry_sdk.capture_exception(exc)
@@ -677,7 +670,7 @@ class PluginRunner(PluginRunnerServicer):
                         # A handler's frames hold the event's context, such as a SimpleAPI
                         # request's body, so the report leaves their locals out.
                         with sentry_sdk.new_scope() as scope:
-                            scope.add_event_processor(_without_frame_locals)
+                            scope.add_event_processor(without_frame_locals)
                             log.exception(f"Encountered exception in plugin {plugin_name}")
                             sentry_sdk.capture_exception(e)
                         continue
@@ -1226,8 +1219,11 @@ def synchronize_plugins(run_once: bool = False) -> None:
             if plugin_name:
                 message += f' for plugin "{plugin_name}"'
 
-            log.exception(f"synchronize_plugins: {message}")
-            sentry_sdk.capture_exception(e)
+            # This frame and install_plugin's hold the plugin's secrets.
+            with sentry_sdk.new_scope() as scope:
+                scope.add_event_processor(without_frame_locals)
+                log.exception(f"synchronize_plugins: {message}")
+                sentry_sdk.capture_exception(e)
 
         if run_once:
             break
@@ -1263,8 +1259,11 @@ def synchronize_plugins_and_report_errors() -> None:
                     f"(startup retry {startup_retries}/{STARTUP_RETRY_LIMIT})"
                 )
             else:
-                log.exception("synchronize_plugins: error")
-                sentry_sdk.capture_exception(e)
+                # synchronize_plugins' frame keeps the last plugin's secrets.
+                with sentry_sdk.new_scope() as scope:
+                    scope.add_event_processor(without_frame_locals)
+                    log.exception("synchronize_plugins: error")
+                    sentry_sdk.capture_exception(e)
 
         # don't crush redis if we're retrying in a tight loop
         sleep(0.5)
@@ -1430,8 +1429,11 @@ def verify_plugin_namespace_access(
     except NamespaceAccessError:
         raise
     except Exception as e:
-        log.exception(f"Failed to verify namespace access for plugin '{plugin_name}'")
-        sentry_sdk.capture_exception(e)
+        # This frame holds the plugin's secrets and the access key.
+        with sentry_sdk.new_scope() as scope:
+            scope.add_event_processor(without_frame_locals)
+            log.exception(f"Failed to verify namespace access for plugin '{plugin_name}'")
+            sentry_sdk.capture_exception(e)
         raise NamespaceAccessError(
             f"Unexpected error verifying namespace access for plugin '{plugin_name}': {e}"
         ) from e
@@ -1660,6 +1662,42 @@ def _report_legacy_sandbox(name: str, reasons: list[str], errors: dict[str | Non
         )
 
 
+def _report_open_routes(name: str, path: pathlib.Path) -> None:
+    """Report API handlers whose ``authenticate`` admits every caller.
+
+    ``canvas validate`` refuses these, but a plugin uploaded through the admin never runs it,
+    so the runner checks at load as well. It reports without refusing: plugins already
+    installed with open routes keep working until their authors fix them. A failure in the
+    check itself is logged and never stops the plugin loading.
+    """
+    try:
+        found = find_open_routes(path)
+    except Exception as e:
+        log.warning(f'Could not check plugin "{name}" for open API routes: {type(e).__name__}')
+
+        return
+
+    if not found:
+        return
+
+    lines = [f"{rel}:{route.line} {route.describe()}" for rel, route in found]
+
+    log.error(
+        f'Plugin "{name}" has API handlers that admit every caller without a login: '
+        + "; ".join(lines)
+    )
+
+    with sentry_sdk.new_scope() as scope:
+        scope.set_tag("plugin-name", name)
+        scope.set_tag("open-route-kinds", ",".join(sorted({route.kind for _, route in found})))
+        scope.set_context("open_routes", {"plugin": name, "handlers": lines})
+        scope.fingerprint = ["plugin-open-route", name]
+        sentry_sdk.capture_message(
+            f'Plugin "{name}" has API handlers that admit every caller without a login',
+            level="error",
+        )
+
+
 def _load_plugin_handlers(
     name: str,
     path: pathlib.Path,
@@ -1826,8 +1864,11 @@ def import_plugin(path: pathlib.Path) -> bool:
             try:
                 secrets_json = json.load(secrets_file.open())
             except Exception as e:
-                log.exception(f'Unable to load secrets for plugin "{name}"')
-                sentry_sdk.capture_exception(e)
+                # The JSON decoder's frames hold the file's text.
+                with sentry_sdk.new_scope() as scope:
+                    scope.add_event_processor(without_frame_locals)
+                    log.exception(f'Unable to load secrets for plugin "{name}"')
+                    sentry_sdk.capture_exception(e)
 
         # Process custom_data configuration
         namespace_config: dict | None = None
@@ -1885,13 +1926,16 @@ def import_plugin(path: pathlib.Path) -> bool:
                 + cast(list, components.get("agents", []))
             )
         except Exception as e:
-            log.exception(f'Unable to load plugin "{name}"')
-            sentry_sdk.capture_exception(e)
+            with sentry_sdk.new_scope() as scope:
+                scope.add_event_processor(without_frame_locals)
+                log.exception(f'Unable to load plugin "{name}"')
+                sentry_sdk.capture_exception(e)
 
             return False
 
         # TODO when we encounter an exception here, disable the plugin in response
         results = sandbox_plugin_handlers(name, path, handlers)
+        _report_open_routes(name, path)
         units = usage_units(manifest_json)
 
         any_failed = False
@@ -2045,12 +2089,15 @@ def reconcile_plugins(specified_plugin_paths: list[str] | None = None) -> None:
     for plugin_path in plugin_paths:
         try:
             import_plugin(plugin_path)
-        except NamespaceAccessError as e:
-            log.error(f"Namespace access error loading plugin from '{plugin_path}': {e}")
-            sentry_sdk.capture_exception(e)
         except Exception as e:
-            log.exception(f"Unexpected error loading plugin from '{plugin_path}'")
-            sentry_sdk.capture_exception(e)
+            # import_plugin's frames hold the plugin's secrets.
+            with sentry_sdk.new_scope() as scope:
+                scope.add_event_processor(without_frame_locals)
+                if isinstance(e, NamespaceAccessError):
+                    log.error(f"Namespace access error loading plugin from '{plugin_path}': {e}")
+                else:
+                    log.exception(f"Unexpected error loading plugin from '{plugin_path}'")
+                sentry_sdk.capture_exception(e)
 
     # if a plugin has been uninstalled/disabled remove it from LOADED_PLUGINS
     for name, plugin in LOADED_PLUGINS.copy().items():
@@ -2087,14 +2134,16 @@ def reload_plugin(path: pathlib.Path) -> None:
 
     try:
         loaded = import_plugin(path)
-    except NamespaceAccessError as e:
-        loaded = False
-        log.error(f"Namespace access error loading plugin from '{path}': {e}")
-        sentry_sdk.capture_exception(e)
     except Exception as e:
         loaded = False
-        log.exception(f"Unexpected error loading plugin from '{path}'")
-        sentry_sdk.capture_exception(e)
+        # import_plugin's frames hold the plugin's secrets.
+        with sentry_sdk.new_scope() as scope:
+            scope.add_event_processor(without_frame_locals)
+            if isinstance(e, NamespaceAccessError):
+                log.error(f"Namespace access error loading plugin from '{path}': {e}")
+            else:
+                log.exception(f"Unexpected error loading plugin from '{path}'")
+            sentry_sdk.capture_exception(e)
 
     if loaded:
         # Remove handlers that existed in the previous version but are gone from

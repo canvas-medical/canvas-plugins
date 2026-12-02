@@ -15,18 +15,26 @@
     "ModelCallLimitReached",
     "RunRequester",
     "RunSubject",
+    "SPEAKER_ROLES",
+    "SpeakerRole",
+    "SpeakerRoles",
+    "StructuredVisitNote",
     "SubAgentSpec",
     "ToolCall",
     "ToolLoopResult",
     "ToolNotAllowed",
     "ToolRegistry",
+    "VisitProblem",
+    "VisitVital",
     "find_open_note",
     "find_open_note_uuid_from_ctx",
+    "identify_speaker_roles",
     "require_patient_id",
     "run_subagent",
     "run_subagents",
     "run_tool_loop",
     "standard_tools",
+    "structure_note_from_transcript",
     "window_messages"
   ],
   "canvas_sdk.agents.base": [
@@ -61,6 +69,12 @@
   "canvas_sdk.agents.result": [
     "AgentRunResult"
   ],
+  "canvas_sdk.agents.speaker_tools": [
+    "SPEAKER_ROLES",
+    "SpeakerRole",
+    "SpeakerRoles",
+    "identify_speaker_roles"
+  ],
   "canvas_sdk.agents.standard_tools": [
     "standard_tools"
   ],
@@ -88,6 +102,12 @@
     "MAX_TOOL_RESULT_CHARS",
     "ToolNotAllowed",
     "ToolRegistry"
+  ],
+  "canvas_sdk.agents.transcript_tools": [
+    "StructuredVisitNote",
+    "VisitProblem",
+    "VisitVital",
+    "structure_note_from_transcript"
   ],
   "canvas_sdk.caching.client": [
     "get_cache"
@@ -1303,10 +1323,12 @@
     "AppointmentExternalIdentifier",
     "AppointmentLabel",
     "AppointmentMetadata",
+    "AppointmentReminder",
     "AppointmentScheduledTogether",
     "AssessCodingGapEvent",
     "Assessment",
     "AttributeHub",
+    "AuthGroup",
     "Authorization",
     "AuthorizationDiagnosisCode",
     "BannerAlert",
@@ -1319,6 +1341,7 @@
     "BillingLineItemModifier",
     "BulkPatientPosting",
     "BusinessLine",
+    "BusinessLineSetting",
     "Calendar",
     "Campaign",
     "CancelPrescription",
@@ -1377,6 +1400,8 @@
     "Coverage",
     "CoveragePosting",
     "CreateCodingGapEvent",
+    "CreditCardCharge",
+    "CreditCardChargeState",
     "CurrentNoteStateEvent",
     "CustomAttribute",
     "CustomAttributeAwareManager",
@@ -1467,11 +1492,7 @@
     "Interview",
     "InterviewQuestionResponse",
     "InterviewQuestionnaireMap",
-    "InterviewSendEvent",
     "InterviewSkippedQuestion",
-    "InterviewTemplate",
-    "InterviewTemplateQuestionnaireMap",
-    "InterviewVisualFinding",
     "Invoice",
     "InvoiceClaim",
     "LabOrder",
@@ -1541,6 +1562,7 @@
     "Organization",
     "OrganizationAddress",
     "OrganizationContactPoint",
+    "OrganizationSetting",
     "OrganizationalEntity",
     "Patient",
     "PatientAddress",
@@ -1578,6 +1600,7 @@
     "PracticeLocation",
     "PracticeLocationAddress",
     "PracticeLocationContactPoint",
+    "PracticeLocationLabAccountNumber",
     "PracticeLocationSetting",
     "Prescription",
     "PrescriptionChangeRequest",
@@ -1594,6 +1617,7 @@
     "ProcedureStatus",
     "ProtocolCurrent",
     "ProtocolOverride",
+    "ProtocolOverrideSnoozeReason",
     "Provenance",
     "Question",
     "QuestionEnablementCondition",
@@ -1623,6 +1647,9 @@
     "ResolveConditionEvent",
     "ResponseOption",
     "ResponseOptionSet",
+    "Role",
+    "RoleGroup",
+    "RoleGroupGroup",
     "ScheduleDuration",
     "ServiceProvider",
     "ServiceRequest",
@@ -1640,14 +1667,13 @@
     "StaffContactPoint",
     "StaffExternalIdentifier",
     "StaffIdentityVerification",
+    "StaffLabAccountNumber",
+    "StaffLabAccountNumberStaff",
     "StaffLicense",
     "StaffMetadata",
     "StaffPhoto",
     "StaffRole",
     "StopMedicationEvent",
-    "SuspectHCC",
-    "SuspectHCCKind",
-    "SuspectHCCStatus",
     "Task",
     "TaskComment",
     "TaskLabel",
@@ -1692,6 +1718,8 @@
     "AppointmentLabel",
     "AppointmentMetadata",
     "AppointmentProgressStatus",
+    "AppointmentReminder",
+    "AppointmentReminderStatus",
     "AppointmentScheduledTogether"
   ],
   "canvas_sdk.v1.data.assessment": [
@@ -1727,6 +1755,7 @@
   ],
   "canvas_sdk.v1.data.business_line": [
     "BusinessLine",
+    "BusinessLineSetting",
     "BusinessLineState"
   ],
   "canvas_sdk.v1.data.calendar": [
@@ -2058,6 +2087,9 @@
     "LabValue",
     "LabValueCoding",
     "LabValuePerformer",
+    "PracticeLocationLabAccountNumber",
+    "StaffLabAccountNumber",
+    "StaffLabAccountNumberStaff",
     "TransmissionType"
   ],
   "canvas_sdk.v1.data.letter": [
@@ -2121,7 +2153,8 @@
   "canvas_sdk.v1.data.organization": [
     "Organization",
     "OrganizationAddress",
-    "OrganizationContactPoint"
+    "OrganizationContactPoint",
+    "OrganizationSetting"
   ],
   "canvas_sdk.v1.data.organizational_entity": [
     "OrganizationalEntity"
@@ -2165,6 +2198,8 @@
     "PaymentCard"
   ],
   "canvas_sdk.v1.data.payment_collection": [
+    "CreditCardCharge",
+    "CreditCardChargeState",
     "PaymentCollection",
     "PostingMethods"
   ],
@@ -2180,10 +2215,7 @@
   "canvas_sdk.v1.data.population_health": [
     "Campaign",
     "Intervention",
-    "InterventionPatient",
-    "SuspectHCC",
-    "SuspectHCCKind",
-    "SuspectHCCStatus"
+    "InterventionPatient"
   ],
   "canvas_sdk.v1.data.portal_access_grant": [
     "PortalAccessGrant",
@@ -2238,6 +2270,7 @@
   "canvas_sdk.v1.data.protocol_override": [
     "IntervalUnit",
     "ProtocolOverride",
+    "ProtocolOverrideSnoozeReason",
     "Status"
   ],
   "canvas_sdk.v1.data.protocol_result": [
@@ -2254,11 +2287,7 @@
     "InterviewQuerySet",
     "InterviewQuestionResponse",
     "InterviewQuestionnaireMap",
-    "InterviewSendEvent",
     "InterviewSkippedQuestion",
-    "InterviewTemplate",
-    "InterviewTemplateQuestionnaireMap",
-    "InterviewVisualFinding",
     "Question",
     "QuestionEnablementCondition",
     "Questionnaire",
@@ -2310,6 +2339,12 @@
   ],
   "canvas_sdk.v1.data.resolve_condition_event": [
     "ResolveConditionEvent"
+  ],
+  "canvas_sdk.v1.data.role": [
+    "AuthGroup",
+    "Role",
+    "RoleGroup",
+    "RoleGroupGroup"
   ],
   "canvas_sdk.v1.data.service_provider": [
     "ServiceProvider"

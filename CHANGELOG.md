@@ -1,6 +1,181 @@
 # CHANGELOG
 
 
+## v1.29.0 (2026-12-02)
+
+### Features
+
+- **data**: Remove body_site_id from LabOrderSpecimen (KOALA-8744)
+  ([#2049](https://github.com/canvas-medical/canvas-plugins/pull/2049),
+  [`8271714`](https://github.com/canvas-medical/canvas-plugins/commit/827171403ca53d1043e06bf9fd4d2cc402e27f3d))
+
+
+## v1.28.0 (2026-12-02)
+
+### Features
+
+- **agents**: Search_note_text finds a patient's notes by their free text
+  ([#1983](https://github.com/canvas-medical/canvas-plugins/pull/1983),
+  [`aa66111`](https://github.com/canvas-medical/canvas-plugins/commit/aa661116e3f05838fc41f4e7a2b9454d59fa38d6))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+Co-authored-by: aaryanxshah <130312042+aaryanxshah@users.noreply.github.com>
+
+Co-authored-by: Aaryan Shah <toaaryanshah@gmail.com>
+
+- **data**: Remove deprecated interview template, send event, visual finding and suspect HCC models
+  (KOALA-8641) ([#2038](https://github.com/canvas-medical/canvas-plugins/pull/2038),
+  [`196b0f7`](https://github.com/canvas-medical/canvas-plugins/commit/196b0f703c3f1b9dc2c814492cd6491de19de15e))
+
+
+## v1.27.0 (2026-12-01)
+
+### Features
+
+- Draft a prescription's dispense unit and quantity, and return medications' FDB codes, from the
+  agent tools ([#2040](https://github.com/canvas-medical/canvas-plugins/pull/2040),
+  [`f62a5c0`](https://github.com/canvas-medical/canvas-plugins/commit/f62a5c0dca7834e51d3608a56caba4c62e0e74f9))
+
+- Name a catalog listing's video by its slug in the canvas video library
+  ([#2052](https://github.com/canvas-medical/canvas-plugins/pull/2052),
+  [`2ceaee5`](https://github.com/canvas-medical/canvas-plugins/commit/2ceaee5f9e63dc3bc74f35a4a8bef518652dddfc))
+
+
+## v1.26.1 (2026-11-30)
+
+### Bug Fixes
+
+- Send the page a plugin prints in a POST body to web-to-pdf
+  ([#2048](https://github.com/canvas-medical/canvas-plugins/pull/2048),
+  [`b7ea9bd`](https://github.com/canvas-medical/canvas-plugins/commit/b7ea9bdbb8f242fe5a8ccb874eb495a63010c3eb))
+
+- **data**: Keep refill requests in the queue until a sent response answers them
+  ([#2033](https://github.com/canvas-medical/canvas-plugins/pull/2033),
+  [`992219f`](https://github.com/canvas-medical/canvas-plugins/commit/992219f5dfbb0a4dbc035014f94d6a35c3828952))
+
+
+## v1.26.0 (2026-11-27)
+
+### Features
+
+- Add a tool that structures a visit transcript into note sections
+  ([#2045](https://github.com/canvas-medical/canvas-plugins/pull/2045),
+  [`651aeec`](https://github.com/canvas-medical/canvas-plugins/commit/651aeec56b3385c1606dd4a1b39335e6ddb9a318))
+
+
+## v1.25.0 (2026-11-27)
+
+### Features
+
+- Add a tool that identifies the role of each voice in a visit transcript
+  ([#2046](https://github.com/canvas-medical/canvas-plugins/pull/2046),
+  [`16d06ae`](https://github.com/canvas-medical/canvas-plugins/commit/16d06ae97e71b271561f934cf4567e55c2845821))
+
+
+## v1.24.0 (2026-11-27)
+
+### Features
+
+- **data**: Expose protocol snooze reasons in the data module (KOALA-8708)
+  ([#2044](https://github.com/canvas-medical/canvas-plugins/pull/2044),
+  [`370e973`](https://github.com/canvas-medical/canvas-plugins/commit/370e973d21165ee68727a1b3bad05c58616ff869))
+
+
+## v1.23.0 (2026-11-27)
+
+### Features
+
+- **cli**: Check the files a deploy pushes for credentials
+  ([#2001](https://github.com/canvas-medical/canvas-plugins/pull/2001),
+  [`6e0b36f`](https://github.com/canvas-medical/canvas-plugins/commit/6e0b36f46c77ab89b2e133af46d12625d5b9a557))
+
+- **data**: Expose role groups and credit card charges in the data module (KOALA-8709)
+  ([#2043](https://github.com/canvas-medical/canvas-plugins/pull/2043),
+  [`64c800a`](https://github.com/canvas-medical/canvas-plugins/commit/64c800a1f5cca60801a04237a81df7b0f425d383))
+
+
+## v1.22.1 (2026-11-25)
+
+### Bug Fixes
+
+- **sandbox**: Hide other plugins' custom model reverse relations from model metadata (KOALA-8650)
+  ([#2039](https://github.com/canvas-medical/canvas-plugins/pull/2039),
+  [`15553b1`](https://github.com/canvas-medical/canvas-plugins/commit/15553b1d3319ceb9f31da4d90d01d815688f6ffb))
+
+
+## v1.22.0 (2026-11-25)
+
+### Features
+
+- **data**: Expose appointment reminders and reminder configuration in the data module (KOALA-8625)
+  ([#2031](https://github.com/canvas-medical/canvas-plugins/pull/2031),
+  [`f89dd1d`](https://github.com/canvas-medical/canvas-plugins/commit/f89dd1d69efa604b0ea2fe232a6ce1ef11b19757))
+
+
+## v1.21.0 (2026-11-25)
+
+### Features
+
+- **data**: Expose Health Gorilla lab account numbers in the data module (KOALA-8653)
+  ([#2037](https://github.com/canvas-medical/canvas-plugins/pull/2037),
+  [`c0ca185`](https://github.com/canvas-medical/canvas-plugins/commit/c0ca185a3f11966cc174470e090071a4b2aef18e))
+
+
+## v1.20.0 (2026-11-25)
+
+### Bug Fixes
+
+- Quote custom model table and column names in generated ddl
+  ([#2034](https://github.com/canvas-medical/canvas-plugins/pull/2034),
+  [`eba29d1`](https://github.com/canvas-medical/canvas-plugins/commit/eba29d10ecc0b94cf216adb005475e6838e14268))
+
+- **cli**: Reconnect canvas logs after a dropped connection
+  ([#2041](https://github.com/canvas-medical/canvas-plugins/pull/2041),
+  [`4d83e3f`](https://github.com/canvas-medical/canvas-plugins/commit/4d83e3f5decc81afd9b8defe0d9239e9d90abf8c))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+- Add questionnaire tools for agents
+  ([#2042](https://github.com/canvas-medical/canvas-plugins/pull/2042),
+  [`061adf3`](https://github.com/canvas-medical/canvas-plugins/commit/061adf3aec6fd831ff3091c24500a71edbd063e0))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+- Present a client certificate for mutual TLS from Http
+  ([#2030](https://github.com/canvas-medical/canvas-plugins/pull/2030),
+  [`9be42b3`](https://github.com/canvas-medical/canvas-plugins/commit/9be42b31eb591488f5f320a020d314c0c91ed234))
+
+- **cli**: Warn when a query runs once per item of a loop
+  ([#2032](https://github.com/canvas-medical/canvas-plugins/pull/2032),
+  [`028ff89`](https://github.com/canvas-medical/canvas-plugins/commit/028ff89c5ed26a6af76fabc44f876c373c21c218))
+
+
+## v1.19.0 (2026-11-24)
+
+### Features
+
+- Accept a catalog video named by its mp4's sha256
+  ([#2029](https://github.com/canvas-medical/canvas-plugins/pull/2029),
+  [`cc76fdb`](https://github.com/canvas-medical/canvas-plugins/commit/cc76fdb43456789d3f60aa930ef97591cecc8ab2))
+
+- Refuse plugin routes that admit every caller, and report them at load
+  ([#1993](https://github.com/canvas-medical/canvas-plugins/pull/1993),
+  [`12c7180`](https://github.com/canvas-medical/canvas-plugins/commit/12c718092883695bd9a960e9eb60f930eda3bab5))
+
+Co-authored-by: Beau Gunderson <beau@beaugunderson.com>
+
+- **cli**: Stop validation when a shipped file holds a live-format credential
+  ([#1994](https://github.com/canvas-medical/canvas-plugins/pull/1994),
+  [`9862b93`](https://github.com/canvas-medical/canvas-plugins/commit/9862b93b401afb381d593eb8ad62943e19920f24))
+
+- **data**: Add the electronic lab channel to integration tasks (KOALA-8652)
+  ([#2036](https://github.com/canvas-medical/canvas-plugins/pull/2036),
+  [`2e4fc5a`](https://github.com/canvas-medical/canvas-plugins/commit/2e4fc5a4c0352ebce2e7b50f40e92a78fe2d2889))
+
+
 ## v1.18.0 (2026-11-23)
 
 ### Features

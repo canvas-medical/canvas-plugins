@@ -24,16 +24,20 @@ import base64
 import json
 import re
 import time
+import unicodedata
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
 import requests
 from django.db.models import Q
 
+from canvas_sdk.agents.dispense_units import dispense_unit
 from canvas_sdk.agents.gateway import GatewayError
 from canvas_sdk.agents.note_helpers import find_open_note
+from canvas_sdk.agents.ontology_lookup import CodeNotFound
 from canvas_sdk.agents.tool_loop import run_tool_loop
 from canvas_sdk.agents.tool_registry import (
     EffectField,
@@ -57,6 +61,7 @@ from canvas_sdk.commands import (
     ReferCommand,
     StopMedicationCommand,
 )
+from canvas_sdk.commands.constants import ClinicalQuantity, CodeSystems
 from canvas_sdk.effects import EffectType
 from canvas_sdk.effects.banner_alert.add_banner_alert import AddBannerAlert
 from canvas_sdk.effects.banner_alert.remove_banner_alert import RemoveBannerAlert
@@ -202,13 +207,27 @@ def _patients_record_check(
     return pre_build
 
 
+def _medication_codes(medication: Medication) -> tuple[str, str | None]:
+    """A medication's name, from its first coding, and the code of its FDB coding.
+
+    The codings are taken in the order they were recorded, so the name is the same on every
+    read. Read from the prefetched codings, so neither costs a query.
+    """
+    codings = sorted(medication.codings.all(), key=lambda coding: coding.dbid)
+    name = (codings[0].display or "") if codings else ""
+    fdb = next((c.code for c in codings if c.system == CodeSystems.FDB and c.code), None)
+    return name, fdb
+
+
 @standard_tools.filter_search_tool(
     name="find_medications",
     description=(
         "Search the patient's medications with optional filters. Returns each "
         "matching medication as an object with `name` (display from the first "
-        'coding, typically RxNorm), `status` ("active" or "inactive"), '
-        "`start_date` (ISO 8601 or null), and `end_date` (ISO 8601 or null). "
+        "coding, typically RxNorm), `fdb_code` (its FDB code, the one the "
+        "prescription commands take, or null for one charted without it), `status` "
+        '("active" or "inactive"), `start_date` (ISO 8601 or null), and `end_date` '
+        "(ISO 8601 or null). "
         "Patient scope is enforced — the tool only returns records for the "
         "current agent's patient. If no filters are supplied, returns the most "
         "recent records by start_date."
@@ -225,6 +244,7 @@ def _patients_record_check(
                 "'Metformin 500 mg tablet'."
             ),
             apply=lambda qs, v: qs.filter(codings__display__icontains=v),
+            distinct=True,
         ),
         "active_only": FilterSpec(
             type="boolean",
@@ -252,16 +272,17 @@ def _patients_record_check(
     categories=("clinical_reads",),
     model=Medication,
     returns_description=(
-        "Array of objects with `id`, `name`, `status` (active|inactive), "
-        "`start_date` (ISO 8601 or null), `end_date` (ISO 8601 or null)."
+        "Array of objects with `id`, `name`, `fdb_code` (or null), `status` "
+        "(active|inactive), `start_date` (ISO 8601 or null), `end_date` (ISO 8601 or null)."
     ),
 )
 def _serialize_medication(medication: Any) -> dict[str, Any]:
     """Per-row serializer for find_medications."""
-    coding = next(iter(medication.codings.all()), None)
+    name, fdb = _medication_codes(medication)
     return {
         "id": str(medication.id),
-        "name": coding.display if coding else "(unknown)",
+        "name": name or "(unknown)",
+        "fdb_code": fdb,
         "status": medication.status,
         "start_date": medication.start_date.isoformat() if medication.start_date else None,
         "end_date": medication.end_date.isoformat() if medication.end_date else None,
@@ -291,6 +312,7 @@ def _serialize_medication(medication: Any) -> dict[str, Any]:
                 "Case-insensitive substring match on the coding display (e.g. 'diabetes')."
             ),
             apply=lambda qs, v: qs.filter(codings__display__icontains=v),
+            distinct=True,
         ),
         "code_contains": FilterSpec(
             type="string",
@@ -299,6 +321,7 @@ def _serialize_medication(medication: Any) -> dict[str, Any]:
                 "(e.g. 'E11' for type-2 diabetes ICD-10 family)."
             ),
             apply=lambda qs, v: qs.filter(codings__code__icontains=v),
+            distinct=True,
         ),
         "active_only": FilterSpec(
             type="boolean",
@@ -368,6 +391,7 @@ def _serialize_condition(condition: Any) -> dict[str, Any]:
                 "(e.g. 'a1c', 'hemoglobin')."
             ),
             apply=lambda qs, v: qs.filter(codings__name__icontains=v),
+            distinct=True,
         ),
         "observed_on_or_after": FilterSpec(
             type="string",
@@ -478,6 +502,7 @@ def _serialize_assessment(assessment: Any) -> dict[str, Any]:
                 "(e.g., 'penicillin', 'peanut', 'sulfa')."
             ),
             apply=lambda qs, v: qs.filter(codings__display__icontains=v),
+            distinct=True,
         ),
         "severity": FilterSpec(
             type="string",
@@ -532,6 +557,7 @@ def _serialize_allergy(allergy: Any) -> dict[str, Any]:
                 "(e.g., 'influenza', 'covid', 'tdap', 'mmr')."
             ),
             apply=lambda qs, v: qs.filter(codings__display__icontains=v),
+            distinct=True,
         ),
         "given_on_or_after": FilterSpec(
             type="string",
@@ -966,6 +992,54 @@ def _provider_name(note: Any) -> str | None:
     return full or None
 
 
+_NOTE_FILTERS = {
+    "state": FilterSpec(
+        type="string",
+        description=(
+            "Restrict to notes in a specific lifecycle state. "
+            "Three-letter NoteStates code — pick from the enum. "
+            "Filters on the canonical current state, not the note's "
+            "initial state. Common values: 'NEW' (created/open), "
+            "'LKD' (locked), 'ULK' (unlocked), 'SGN' (signed). Deleted notes "
+            "are never listed."
+        ),
+        enum=[value for value in _NOTE_STATE_VALUES if value != NoteStates.DELETED],
+        apply=lambda qs, v: qs.filter(current_state__state=v),
+    ),
+    "note_type": FilterSpec(
+        type="string",
+        description=(
+            "Restrict to notes whose category matches. Broad bucket "
+            "from NoteTypeCategories (the canonical category enum). "
+            "Common values: 'encounter' (catch-all for in-person / "
+            "telehealth / phone / video / home / lab visits), "
+            "'inpatient', 'review' (chart review), 'message', "
+            "'letter', 'appointment'. For a more specific match like "
+            "'Telehealth' vs 'Office visit' (both encounter), use "
+            "`note_type_name_contains`."
+        ),
+        enum=_NOTE_TYPE_CATEGORY_VALUES,
+        apply=lambda qs, v: qs.filter(note_type_version__category=v),
+    ),
+    "note_type_name_contains": FilterSpec(
+        type="string",
+        description=(
+            "Case-insensitive substring match on the note type's "
+            "display name (e.g., 'Telehealth', 'Office visit', "
+            "'Chart review', 'Home visit'). More granular than "
+            "`note_type` — use to disambiguate within a category."
+        ),
+        apply=lambda qs, v: qs.filter(note_type_version__name__icontains=v),
+    ),
+    "since": FilterSpec(
+        type="string",
+        format="date",
+        description=("ISO 8601 date. Only return notes with datetime_of_service >= this value."),
+        apply=lambda qs, v: qs.filter(datetime_of_service__gte=v),
+    ),
+}
+
+
 @standard_tools.filter_search_tool(
     name="find_notes",
     description=(
@@ -975,60 +1049,15 @@ def _provider_name(note: Any) -> str | None:
         "(Unlocked), 'SGN' (Signed)), `datetime_of_service`, and "
         "`provider_name`. Filter by `state` to find open vs locked notes, "
         "by `note_type` to scope to a category, or by `since` to look at "
-        "recent history only. Defaults to most-recent-first."
+        "recent history only. Defaults to most-recent-first. To find a note by what it "
+        "says ('the note that mentions chest pain'), use search_note_text instead of "
+        "reading notes one by one."
     ),
     # A deleted note is out of the chart, often because it was on the wrong patient.
     queryset_factory=lambda args, pid: Note.objects.filter(patient__id=pid).exclude(
         current_state__state=NoteStates.DELETED
     ),
-    filters={
-        "state": FilterSpec(
-            type="string",
-            description=(
-                "Restrict to notes in a specific lifecycle state. "
-                "Three-letter NoteStates code — pick from the enum. "
-                "Filters on the canonical current state, not the note's "
-                "initial state. Common values: 'NEW' (created/open), "
-                "'LKD' (locked), 'ULK' (unlocked), 'SGN' (signed). Deleted notes "
-                "are never listed."
-            ),
-            enum=[value for value in _NOTE_STATE_VALUES if value != NoteStates.DELETED],
-            apply=lambda qs, v: qs.filter(current_state__state=v),
-        ),
-        "note_type": FilterSpec(
-            type="string",
-            description=(
-                "Restrict to notes whose category matches. Broad bucket "
-                "from NoteTypeCategories (the canonical category enum). "
-                "Common values: 'encounter' (catch-all for in-person / "
-                "telehealth / phone / video / home / lab visits), "
-                "'inpatient', 'review' (chart review), 'message', "
-                "'letter', 'appointment'. For a more specific match like "
-                "'Telehealth' vs 'Office visit' (both encounter), use "
-                "`note_type_name_contains`."
-            ),
-            enum=_NOTE_TYPE_CATEGORY_VALUES,
-            apply=lambda qs, v: qs.filter(note_type_version__category=v),
-        ),
-        "note_type_name_contains": FilterSpec(
-            type="string",
-            description=(
-                "Case-insensitive substring match on the note type's "
-                "display name (e.g., 'Telehealth', 'Office visit', "
-                "'Chart review', 'Home visit'). More granular than "
-                "`note_type` — use to disambiguate within a category."
-            ),
-            apply=lambda qs, v: qs.filter(note_type_version__name__icontains=v),
-        ),
-        "since": FilterSpec(
-            type="string",
-            format="date",
-            description=(
-                "ISO 8601 date. Only return notes with datetime_of_service >= this value."
-            ),
-            apply=lambda qs, v: qs.filter(datetime_of_service__gte=v),
-        ),
-    },
+    filters=_NOTE_FILTERS,
     ordering=("-datetime_of_service",),
     # current_state is a reverse OneToOne (per CurrentNoteStateEvent.note)
     # — use select_related so each row's state is fetched in the same
@@ -1130,8 +1159,8 @@ def _walk_note_body(body: Any) -> list[tuple[str, dict[str, Any]]]:
             continue
         kind = item.get("type")
         if kind == "text":
-            value = item.get("value") or ""
-            if value.strip():
+            value = item.get("value")
+            if isinstance(value, str) and value.strip():
                 out.append(("text", {"value": value}))
         elif kind == "command":
             data = item.get("data") or {}
@@ -1237,6 +1266,242 @@ def _get_note_content(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> dict
         )
 
     return {**_serialize_note(note), "content": content}
+
+
+# Notes search_note_text reads past the database match while checking the text itself,
+# since a body stored as JSON also matches its keys, command names and ids.
+SEARCH_NOTE_TEXT_MAX_CANDIDATES = 200
+# Candidate notes fetched per database round trip during that check.
+SEARCH_NOTE_TEXT_CHUNK_SIZE = 50
+# Characters of context kept on each side of the match in a snippet.
+SEARCH_NOTE_TEXT_SNIPPET_CONTEXT = 80
+# The most distinct words one search takes; each becomes a database filter.
+SEARCH_NOTE_TEXT_MAX_WORDS = 12
+# A word this short matches only as a whole word, so the "d" of "vitamin d" never finds "daily".
+SEARCH_NOTE_TEXT_WHOLE_WORD_MAX_LENGTH = 2
+SEARCH_NOTE_TEXT_DEFAULT_LIMIT = 10
+SEARCH_NOTE_TEXT_MAX_LIMIT = 25
+
+
+def _note_text(note: Any) -> str:
+    """A note's title and the free text a clinician typed, whitespace collapsed."""
+    blocks = [payload["value"] for kind, payload in _walk_note_body(note.body) if kind == "text"]
+    return " ".join(" ".join(part.split()) for part in [note.title or "", *blocks] if part.strip())
+
+
+def _is_punctuation(character: str) -> bool:
+    """Whether ``character`` is punctuation or a symbol in any script."""
+    return unicodedata.category(character)[0] in ("P", "S")
+
+
+def _strip_punctuation(word: str) -> str:
+    """``word`` without punctuation at either end, so `"chest`, `pain—` and `¿dolor` match."""
+    start, end = 0, len(word)
+    while start < end and _is_punctuation(word[start]):
+        start += 1
+    while end > start and _is_punctuation(word[end - 1]):
+        end -= 1
+    return word[start:end]
+
+
+def _search_words(text: str) -> list[str]:
+    """The distinct words of ``text`` in order, as typed, with surrounding punctuation removed.
+
+    Words differing only in case count once, under their first spelling.
+    """
+    words: dict[str, str] = {}
+    for word in (_strip_punctuation(word) for word in text.split()):
+        if word:
+            words.setdefault(word.casefold(), word)
+    return list(words.values())
+
+
+def _word_piece(word: str) -> str:
+    """``word`` as a pattern: a short word whole, a longer one with any ending."""
+    ending = r"(?!\w)" if len(word) <= SEARCH_NOTE_TEXT_WHOLE_WORD_MAX_LENGTH else r"\w*"
+    return re.escape(word) + ending
+
+
+def _word_pattern(words: list[str]) -> re.Pattern[str]:
+    """The words in sequence, each from the start of a word, any case.
+
+    "ear" never matches inside "year", "headache" still finds "headaches", and a word of
+    two characters or fewer matches only itself.
+    """
+    joined = r"\W+".join(_word_piece(word) for word in words)
+    return re.compile(rf"(?<!\w){joined}", re.IGNORECASE)
+
+
+def _search_before(value: Any) -> datetime | None:
+    """The ``before`` argument as an aware datetime, UTC when it names no zone."""
+    if value in (None, ""):
+        return None
+    try:
+        before = datetime.fromisoformat(str(value))
+    except ValueError:
+        raise ValueError(
+            "search_note_text's `before` must be an ISO 8601 date or date and time."
+        ) from None
+    return before if before.tzinfo else before.replace(tzinfo=UTC)
+
+
+def _match_snippet(text: str, phrase: re.Pattern[str], first_word: re.Pattern[str]) -> str:
+    """A short excerpt of ``text`` around the words as a phrase, else around the first word."""
+    match = phrase.search(text) or first_word.search(text)
+    start, end_of_match = match.span() if match else (0, 0)
+    begin = max(start - SEARCH_NOTE_TEXT_SNIPPET_CONTEXT, 0)
+    end = min(end_of_match + SEARCH_NOTE_TEXT_SNIPPET_CONTEXT, len(text))
+    snippet = text[begin:end].strip()
+    return f"{'…' if begin > 0 else ''}{snippet}{'…' if end < len(text) else ''}"
+
+
+def _filter_property(spec: FilterSpec) -> dict[str, Any]:
+    """The JSON Schema property a hand-written tool advertises for a :class:`FilterSpec`."""
+    prop: dict[str, Any] = {"type": spec.type, "description": spec.description}
+    if spec.format:
+        prop["format"] = spec.format
+    if spec.enum is not None:
+        prop["enum"] = list(spec.enum)
+    return prop
+
+
+@standard_tools.tool(
+    name="search_note_text",
+    description=(
+        "Find the patient's notes whose title or free text mentions the given words ('the note "
+        "that mentions chest pain', 'when did we discuss sleep apnea'). Matches notes holding "
+        "every word at the start of a word (so 'headache' also finds 'headaches', but 'ear' "
+        "never finds 'year'; a word of one or two characters matches only itself), in any "
+        "order and any case, newest first, each with a snippet around the match; deleted "
+        "notes are left out. Searches only the title and the narrative the clinician typed; "
+        "structured commands are read with get_note_content. Takes find_notes' state, "
+        "note_type, note_type_name_contains and since filters. Use the row's `id` with "
+        "get_note_content to read the whole note."
+    ),
+    input_schema={
+        "type": "object",
+        "properties": {
+            **{name: _filter_property(spec) for name, spec in _NOTE_FILTERS.items()},
+            "text": {
+                "type": "string",
+                "description": (
+                    "Words to find, such as 'chest pain'. A note matches when it contains "
+                    f"every word. At most {SEARCH_NOTE_TEXT_MAX_WORDS} distinct words."
+                ),
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": SEARCH_NOTE_TEXT_MAX_LIMIT,
+                "description": (
+                    f"Maximum notes to return. Defaults to {SEARCH_NOTE_TEXT_DEFAULT_LIMIT}."
+                ),
+            },
+            "before": {
+                "type": "string",
+                "description": (
+                    "Only notes dated before this ISO 8601 date or date and time. Pass a "
+                    "truncated result's oldest_checked here, and its oldest_checked_dbid as "
+                    "before_dbid, to search further back."
+                ),
+            },
+            "before_dbid": {
+                "type": "integer",
+                "minimum": 1,
+                "description": (
+                    "With before, also keep notes dated exactly before whose dbid is below "
+                    "this one. Pass a truncated result's oldest_checked_dbid."
+                ),
+            },
+        },
+        "required": ["text"],
+        "dependentRequired": {"before_dbid": ["before"]},
+    },
+    categories=("clinical_reads",),
+    cites="Note",
+    returns_description=(
+        "Array of objects matching find_notes' row shape (`id`, `dbid`, `title`, `note_type`, "
+        "`note_type_name`, `state`, `datetime_of_service`, `provider_name`) plus `snippet`, "
+        "the note's text around the match. Empty when no checked note mentions every word. "
+        f"At most the newest {SEARCH_NOTE_TEXT_MAX_CANDIDATES} notes that might match are "
+        "checked; when older ones were left unchecked, a last element follows the rows with "
+        "`truncated` true, `oldest_checked`, the ISO 8601 date of the oldest note checked, and "
+        "`oldest_checked_dbid`, that note's dbid. An empty or short result is then not "
+        "evidence that no note mentions the words: call again with before set to "
+        "`oldest_checked` and before_dbid to `oldest_checked_dbid`, or add a word."
+    ),
+)
+def _search_note_text(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """The patient's notes whose title or typed text holds every word of ``text``, newest first.
+
+    Checks at most :data:`SEARCH_NOTE_TEXT_MAX_CANDIDATES` notes the database narrowing
+    matches, and ends the list with a ``truncated`` marker when older ones were left unchecked.
+    """
+    patient_id = require_patient_id(ctx)
+    words = _search_words(str(arguments.get("text") or ""))
+    if not words:
+        raise ValueError("search_note_text needs at least one word in `text`.")
+    if len(words) > SEARCH_NOTE_TEXT_MAX_WORDS:
+        raise ValueError(
+            f"search_note_text takes at most {SEARCH_NOTE_TEXT_MAX_WORDS} distinct words."
+        )
+    limit = int(arguments.get("limit", SEARCH_NOTE_TEXT_DEFAULT_LIMIT))
+    before = _search_before(arguments.get("before"))
+    before_dbid = arguments.get("before_dbid")
+
+    notes = Note.objects.filter(patient__id=patient_id).exclude(
+        current_state__state=NoteStates.DELETED
+    )
+    for name, spec in _NOTE_FILTERS.items():
+        if spec.apply is not None and arguments.get(name):
+            notes = spec.apply(notes, arguments[name])
+    if before is not None:
+        earlier = Q(datetime_of_service__lt=before)
+        if before_dbid is not None:
+            earlier |= Q(datetime_of_service=before, dbid__lt=before_dbid)
+        notes = notes.filter(earlier)
+    for word in words:
+        notes = notes.filter(Q(body__icontains=word) | Q(title__icontains=word))
+    candidates = notes.only("title", "body", "datetime_of_service").order_by(
+        "-datetime_of_service", "-dbid"
+    )[: SEARCH_NOTE_TEXT_MAX_CANDIDATES + 1]
+
+    word_patterns = [_word_pattern([word]) for word in words]
+    phrase = _word_pattern(words)
+    snippets: dict[int, str] = {}
+    last_checked: Any = None
+    truncated = False
+    for checked, note in enumerate(candidates.iterator(chunk_size=SEARCH_NOTE_TEXT_CHUNK_SIZE)):
+        if checked == SEARCH_NOTE_TEXT_MAX_CANDIDATES:
+            truncated = True
+            break
+        last_checked = note
+        text = _note_text(note)
+        if all(pattern.search(text) for pattern in word_patterns):
+            snippets[note.dbid] = _match_snippet(text, phrase, word_patterns[0])
+            if len(snippets) == limit:
+                break
+
+    by_dbid: dict[int, Any] = {}
+    if snippets:
+        matched = Note.objects.filter(dbid__in=list(snippets)).select_related(
+            "provider", "current_state", "note_type_version"
+        )
+        by_dbid = {note.dbid: note for note in matched}
+    rows: list[dict[str, Any]] = [
+        {**_serialize_note(by_dbid[dbid]), "snippet": snippet}
+        for dbid, snippet in snippets.items()
+        if dbid in by_dbid
+    ]
+    if truncated:
+        rows.append(
+            {
+                "truncated": True,
+                "oldest_checked": last_checked.datetime_of_service.isoformat(),
+                "oldest_checked_dbid": last_checked.dbid,
+            }
+        )
+    return rows
 
 
 @standard_tools.filter_search_tool(
@@ -2557,7 +2822,8 @@ def _serialize_lab_partner_test(test: Any) -> dict[str, Any]:
         "Search the patient's recorded medication statements — patient-reported "
         "or self-administered medications (distinct from active prescriptions "
         "which `find_medications` covers). Returns each statement with "
-        "`medication_name`, `start_date` (ISO 8601 or null), `end_date` (ISO "
+        "`medication_name`, `fdb_code` (the medication's FDB code, or null), "
+        "`start_date` (ISO 8601 or null), `end_date` (ISO "
         "8601 or null), `dose_form`, `dose_route`, `dose_frequency_interval`, "
         "and `sig_original_input` (the patient's verbatim sig)."
     ),
@@ -2571,6 +2837,7 @@ def _serialize_lab_partner_test(test: Any) -> dict[str, Any]:
                 "Case-insensitive substring match on the medication's first-coding display."
             ),
             apply=lambda qs, v: qs.filter(medication__codings__display__icontains=v),
+            distinct=True,
         ),
         "started_on_or_after": FilterSpec(
             type="string",
@@ -2588,21 +2855,19 @@ def _serialize_lab_partner_test(test: Any) -> dict[str, Any]:
     categories=("clinical_reads",),
     model=MedicationStatement,
     returns_description=(
-        "Array of objects with `id`, `medication_name`, `start_date`, `end_date`, "
-        "`dose_form`, `dose_route`, `dose_frequency_interval`, `sig_original_input`."
+        "Array of objects with `id`, `medication_name`, `fdb_code`, `start_date`, "
+        "`end_date`, `dose_form`, `dose_route`, `dose_frequency_interval`, "
+        "`sig_original_input`."
     ),
 )
 def _serialize_medication_statement(statement: Any) -> dict[str, Any]:
     """Per-row serializer for find_medication_statements."""
     medication = statement.medication
-    medication_name = ""
-    if medication is not None:
-        coding = next(iter(medication.codings.all()), None)
-        if coding is not None:
-            medication_name = coding.display or ""
+    medication_name, fdb = _medication_codes(medication) if medication is not None else ("", None)
     return {
         "id": str(statement.id),
         "medication_name": medication_name or "(unknown)",
+        "fdb_code": fdb,
         "start_date": statement.start_date.isoformat() if statement.start_date else None,
         "end_date": statement.end_date.isoformat() if statement.end_date else None,
         "dose_form": statement.dose_form or None,
@@ -2670,7 +2935,8 @@ def _serialize_external_event(event: Any) -> dict[str, Any]:
         "Search the prescriptions written for the patient here (actual Rx events, "
         "distinct from `find_medications`, which is the medication list, and from "
         "`find_pharmacy_fills`, which is what pharmacies dispensed). Each result has "
-        "`medication_name`, `status` (where the prescription stands on its way to the "
+        "`medication_name`, `fdb_code` (the medication's FDB code, or null for a "
+        "compound or a medication without one), `status` (where the prescription stands on its way to the "
         "pharmacy), `written_date`, `dispensed_date`, `end_date`, `sig_original_input`, "
         "`dispense_quantity`, `days_supply`, `refills` (refills allowed), `pharmacy`, "
         "`prescriber`, `dose_form`, `dose_route`, `dose_frequency_interval`, `is_refill`, "
@@ -2687,6 +2953,7 @@ def _serialize_external_event(event: Any) -> dict[str, Any]:
                 "Case-insensitive substring match on the medication's first-coding display."
             ),
             apply=lambda qs, v: qs.filter(medication__codings__display__icontains=v),
+            distinct=True,
         ),
         "status": FilterSpec(
             type="string",
@@ -2713,7 +2980,7 @@ def _serialize_external_event(event: Any) -> dict[str, Any]:
     categories=("clinical_reads",),
     model=Prescription,
     returns_description=(
-        "Array of objects with `id`, `medication_name`, `status`, "
+        "Array of objects with `id`, `medication_name`, `fdb_code`, `status`, "
         "`written_date`, `dispensed_date`, `end_date`, `sig_original_input`, "
         "`dispense_quantity`, `days_supply`, `refills`, `pharmacy`, `prescriber`, "
         "`dose_form`, `dose_route`, `dose_frequency_interval`, `is_refill`, `response`, "
@@ -2724,16 +2991,16 @@ def _serialize_prescription(prescription: Any) -> dict[str, Any]:
     """Per-row serializer for find_prescriptions."""
     medication = prescription.medication
     medication_name = ""
+    fdb: str | None = None
     if medication is not None:
-        coding = next(iter(medication.codings.all()), None)
-        if coding is not None:
-            medication_name = coding.display or ""
+        medication_name, fdb = _medication_codes(medication)
     elif prescription.compound_medication is not None:
         medication_name = prescription.compound_medication.formulation
     prescriber = prescription.prescriber
     return {
         "id": str(prescription.id),
         "medication_name": medication_name or "(unknown)",
+        "fdb_code": fdb,
         "status": prescription.status or None,
         "written_date": (
             prescription.written_date.isoformat() if prescription.written_date else None
@@ -3122,6 +3389,7 @@ def _serialize_interview(interview: Any) -> dict[str, Any]:
                 "Case-insensitive substring match on the stopped medication's first-coding display."
             ),
             apply=lambda qs, v: qs.filter(medication__codings__display__icontains=v),
+            distinct=True,
         ),
         "rationale_contains": FilterSpec(
             type="string",
@@ -3147,11 +3415,7 @@ def _serialize_interview(interview: Any) -> dict[str, Any]:
 def _serialize_stop_med_event(event: Any) -> dict[str, Any]:
     """Per-row serializer for find_stop_medication_events."""
     medication = event.medication
-    medication_name = ""
-    if medication is not None:
-        coding = next(iter(medication.codings.all()), None)
-        if coding is not None:
-            medication_name = coding.display or ""
+    medication_name = _medication_codes(medication)[0] if medication is not None else ""
     return {
         "id": str(event.id),
         "medication_name": medication_name or "(unknown)",
@@ -3924,13 +4188,60 @@ standard_tools.originate_command_tool(
 )
 
 
+def _prescribe_pre_build(arguments: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
+    """The dispense unit, checked against the medication, and whether it may be substituted.
+
+    The draft carries ``substitutions`` either way: the chart's Prescribe command sets it when
+    the clinician opens the row, and a draft accepted without opening it would have none.
+    """
+    extra: dict[str, Any] = {
+        "substitutions": PrescribeCommand.Substitutions(
+            arguments.get("substitutions") or PrescribeCommand.Substitutions.ALLOWED.value
+        )
+    }
+    ndc = str(arguments.get("representative_ndc") or "")
+    quantity = arguments.get("quantity_to_dispense")
+    if quantity is not None:
+        if not ndc:
+            raise ValueError("A quantity to dispense needs the dispense unit (representative_ndc).")
+        # Through its text, so 1.2 is sent as 1.2 rather than the float's binary expansion.
+        extra["quantity_to_dispense"] = Decimal(str(quantity))
+    if not ndc:
+        return extra
+    fdb_code = str(arguments.get("fdb_code") or "").strip()
+    if not fdb_code:
+        raise ValueError("A dispense unit needs the medication's fdb_code.")
+    try:
+        unit = dispense_unit(fdb_code, ndc)
+    except CodeNotFound as exc:
+        raise ValueError(
+            "That fdb_code is not a medication FDB has; look it up with find_clinical_codes "
+            "(kind 'medication')."
+        ) from exc
+    if unit is None:
+        raise ValueError(
+            "That representative_ndc is not one of this medication's dispense units; "
+            "use one from find_clinical_codes."
+        )
+    extra["type_to_dispense"] = ClinicalQuantity(
+        representative_ndc=unit["representative_ndc"],
+        ncpdp_quantity_qualifier_code=unit["ncpdp_quantity_qualifier_code"],
+        description=unit["description"],
+    )
+    return extra
+
+
 standard_tools.originate_command_tool(
     name="originate_prescribe_medication",
     description=(
         "Stage a draft Prescribe command on the patient's current open note "
         "for the clinician to review, edit, and commit. NEVER commits — the "
         "clinician sees the draft in the chart and decides whether to send "
-        "it. Use only when the clinician explicitly asks to prescribe."
+        "it. Use only when the clinician explicitly asks to prescribe. Look the "
+        "medication up with `find_clinical_codes` (kind 'medication') and pass its "
+        "`fdb_code`, and the `representative_ndc` of the dispense unit with "
+        "`quantity_to_dispense` counted in that unit. A unit the medication does not "
+        "have is refused."
     ),
     command_class=PrescribeCommand,
     fields={
@@ -3940,6 +4251,28 @@ standard_tools.originate_command_tool(
                 "FDB code identifying the medication. If unknown, omit; "
                 "the clinician will fill it in when reviewing the draft."
             ),
+        ),
+        "representative_ndc": EffectField(
+            type="string",
+            description=(
+                "The dispense unit: the `representative_ndc` of one of the medication's "
+                "`dispense_units` from find_clinical_codes. Needs `fdb_code`. Optional."
+            ),
+            pre_build_only=True,
+        ),
+        "quantity_to_dispense": EffectField(
+            type="number",
+            description=(
+                "How many of the dispense unit to dispense (e.g. 30 tablets), more than 0. "
+                "Optional; set it only with `representative_ndc`."
+            ),
+            pre_build_only=True,
+        ),
+        "substitutions": EffectField(
+            type="string",
+            enum=[choice.value for choice in PrescribeCommand.Substitutions],
+            description="Whether the pharmacy may substitute a generic. Defaults to allowed.",
+            pre_build_only=True,
         ),
         "sig": EffectField(
             type="string",
@@ -3967,6 +4300,7 @@ standard_tools.originate_command_tool(
             editable=True,
         ),
     },
+    pre_build=_prescribe_pre_build,
     categories=("clinical_writes",),
     returns_description=_ORIGINATE_RETURNS,
 )
@@ -4488,6 +4822,7 @@ standard_tools.set_progress_labels(
         "find_notes": "Reading notes",
         "get_open_note": "Finding the open note",
         "get_note_content": "Reading a note",
+        "search_note_text": "Searching notes",
         "find_goals": "Reading goals",
         "find_imaging_reports": "Reading imaging reports",
         "find_referrals": "Reading referrals",
