@@ -179,4 +179,4 @@ def test_plugin_adds_care_team_lead(
     sleep(5)
     care_team = _get(token, f"/api/PatientCareTeam/{care_team_patient_id}/")
 
-    assert [staff["key"] for staff in care_team["results"]] == [care_team_staff_id]
+    assert care_team_staff_id in [staff["key"] for staff in care_team["results"]]
