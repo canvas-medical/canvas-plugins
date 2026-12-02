@@ -1,0 +1,52 @@
+name: PR Jira Requirement
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+  merge_group:
+
+permissions: {}
+
+jobs:
+  # The ticket is checked on the PR before it can join the merge queue;
+  # this reports the same required check for the queue's merge commit.
+  jira-ticket-merge-queue:
+    name: Jira ticket linked
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Checked on the PR before it joined the merge queue."
+
+  # A PR passes when its body links a Canvas Jira ticket, when it is labeled
+  # "Jira: Not Required", or when a bot opened it. The label is for changes that are
+  # not customer-facing (CI, tests, tooling, dependency bumps) and for outside
+  # contributions, which have no Canvas Jira ticket.
+  jira-ticket:
+    name: Jira ticket linked
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a linked Jira ticket
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: |
+          if jq -e 'index("Jira: Not Required")' <<<"$PR_LABELS" > /dev/null; then
+            echo "PR is labeled \"Jira: Not Required\"; no ticket needed."
+            exit 0
+          fi
+
+          if [ "$AUTHOR_TYPE" = "Bot" ]; then
+            echo "PR was opened by a bot; no ticket needed."
+            exit 0
+          fi
+
+          ticket_url='https://canvasmedical\.atlassian\.net/browse/[A-Z][A-Z0-9]+-[0-9]+'
+          if [[ "$PR_BODY" =~ $ticket_url ]]; then
+            echo "Found Jira ticket: ${BASH_REMATCH[0]}"
+            exit 0
+          fi
+
+          echo "::error::No Jira ticket linked in the PR body. Add a link such as https://canvasmedical.atlassian.net/browse/KOALA-1234, or label the PR \"Jira: Not Required\" if the change is not customer-facing."
+          exit 1
