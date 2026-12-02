@@ -1607,6 +1607,9 @@ message Event {
   string target_type = 4;
   string actor = 5;
   string source = 6;
+  // plugin names; when set, only these plugins' handlers receive the event.
+  // Kept out of context so handlers never see who else was sent the event.
+  repeated string audience = 7;
 }
 
 // One tool call an agent's tool loop dispatched. Arguments and results are

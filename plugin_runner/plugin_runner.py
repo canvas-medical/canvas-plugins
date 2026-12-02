@@ -530,6 +530,9 @@ class PluginRunner(PluginRunnerServicer):
             event_type = event.type
             event_name = event.name
             relevant_plugins = EVENT_HANDLER_MAP[event_name]
+            if request.audience:
+                audience = set(request.audience)
+                relevant_plugins = [p for p in relevant_plugins if p.split(":")[0] in audience]
             relevant_plugin_handlers = []
 
             log.debug(f"Processing {relevant_plugins} for {event_name}")

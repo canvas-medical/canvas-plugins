@@ -849,6 +849,38 @@ def test_handle_plugin_event_returns_expected_result(
 
 
 @pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_skips_plugins_outside_the_audience(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event with an audience reaches no handler of a plugin the audience does not name."""
+    event = EventRequest(type=EventType.UNKNOWN, audience=["another_plugin"])
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert len(result) == 1
+    assert result[0].success is True
+    assert list(result[0].effects) == []
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_reaches_plugins_in_the_audience(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event with an audience reaches the handlers of the plugins it names."""
+    event = EventRequest(type=EventType.UNKNOWN, audience=["another_plugin", "example_plugin"])
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert [effect.payload for effect in result[0].effects] == ["Hello, world!"]
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
 def test_handle_plugin_event_emits_no_per_handler_log_lines(
     install_test_plugin: Path,
     plugin_runner: PluginRunner,
