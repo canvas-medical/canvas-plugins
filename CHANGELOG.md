@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v1.29.0 (2026-12-02)
+
+### Features
+
+- **data**: Remove body_site_id from LabOrderSpecimen (KOALA-8744)
+  ([#2049](https://github.com/canvas-medical/canvas-plugins/pull/2049),
+  [`8271714`](https://github.com/canvas-medical/canvas-plugins/commit/827171403ca53d1043e06bf9fd4d2cc402e27f3d))
+
+
 ## v1.28.0 (2026-12-02)
 
 ### Features
