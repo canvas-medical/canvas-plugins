@@ -60,6 +60,11 @@ class PluginRunnerStub(object):
                 request_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesRequest.SerializeToString,
                 response_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesResponse.FromString,
                 _registered_method=True)
+        self.GetEventTypePlugins = channel.unary_unary(
+                '/canvas.PluginRunner/GetEventTypePlugins',
+                request_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsRequest.SerializeToString,
+                response_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsResponse.FromString,
+                _registered_method=True)
         self.RunAgent = channel.unary_stream(
                 '/canvas.PluginRunner/RunAgent',
                 request_serializer=canvas__generated_dot_messages_dot_plugins__pb2.RunAgentRequest.SerializeToString,
@@ -100,6 +105,12 @@ class PluginRunnerServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetEventTypePlugins(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def RunAgent(self, request, context):
         """Agent Development Kit (KOALA-5544). Reuses EventResponse so emitted
         agent effects flow back through the same shape handler-emitted effects do.
@@ -135,6 +146,11 @@ def add_PluginRunnerServicer_to_server(servicer, server):
                     servicer.GetRegisteredEventTypes,
                     request_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesRequest.FromString,
                     response_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesResponse.SerializeToString,
+            ),
+            'GetEventTypePlugins': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetEventTypePlugins,
+                    request_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsRequest.FromString,
+                    response_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsResponse.SerializeToString,
             ),
             'RunAgent': grpc.unary_stream_rpc_method_handler(
                     servicer.RunAgent,
@@ -277,6 +293,33 @@ class PluginRunner(object):
             '/canvas.PluginRunner/GetRegisteredEventTypes',
             canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesRequest.SerializeToString,
             canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetEventTypePlugins(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/canvas.PluginRunner/GetEventTypePlugins',
+            canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsRequest.SerializeToString,
+            canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsResponse.FromString,
             options,
             channel_credentials,
             insecure,

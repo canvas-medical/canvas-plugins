@@ -54,6 +54,28 @@ class GetRegisteredEventTypesResponse(_message.Message):
     ready: bool
     def __init__(self, event_types: _Optional[_Iterable[str]] = ..., registry_version: _Optional[str] = ..., ready: bool = ...) -> None: ...
 
+class GetEventTypePluginsRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class EventTypePlugins(_message.Message):
+    __slots__ = ("event_type", "plugin_names")
+    EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    PLUGIN_NAMES_FIELD_NUMBER: _ClassVar[int]
+    event_type: str
+    plugin_names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, event_type: _Optional[str] = ..., plugin_names: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class GetEventTypePluginsResponse(_message.Message):
+    __slots__ = ("event_types", "registry_version", "ready")
+    EVENT_TYPES_FIELD_NUMBER: _ClassVar[int]
+    REGISTRY_VERSION_FIELD_NUMBER: _ClassVar[int]
+    READY_FIELD_NUMBER: _ClassVar[int]
+    event_types: _containers.RepeatedCompositeFieldContainer[EventTypePlugins]
+    registry_version: str
+    ready: bool
+    def __init__(self, event_types: _Optional[_Iterable[_Union[EventTypePlugins, _Mapping]]] = ..., registry_version: _Optional[str] = ..., ready: bool = ...) -> None: ...
+
 class RunAgentRequest(_message.Message):
     __slots__ = ("agent_id", "scope_key", "run_id", "trigger_payload", "plugin_name", "handler_name", "requester", "subject", "capabilities", "stream_progress")
     AGENT_ID_FIELD_NUMBER: _ClassVar[int]

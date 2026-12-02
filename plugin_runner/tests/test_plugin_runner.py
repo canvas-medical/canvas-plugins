@@ -20,6 +20,7 @@ import plugin_runner.plugin_runner as plugin_runner_module
 import settings
 from canvas_generated.messages.effects_pb2 import Effect, EffectType
 from canvas_generated.messages.plugins_pb2 import (
+    GetEventTypePluginsRequest,
     GetRegisteredEventTypesRequest,
     ReloadPluginRequest,
     ReloadPluginsRequest,
@@ -1808,6 +1809,33 @@ def test_get_registered_event_types_returns_loaded_event_types(
     assert EventType.Name(EventType.UNKNOWN) in response.event_types
     assert response.ready is True
     assert response.registry_version == event_registry.snapshot().version
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_get_event_type_plugins_returns_plugin_names_per_event_type(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    event_registry: EventRegistry,
+    load_test_plugins: None,
+) -> None:
+    """GetEventTypePlugins names the plugins handling each event type, with a ready version."""
+    response = plugin_runner.GetEventTypePlugins(GetEventTypePluginsRequest(), None)
+
+    assert {entry.event_type: list(entry.plugin_names) for entry in response.event_types} == {
+        EventType.Name(EventType.UNKNOWN): ["example_plugin"]
+    }
+    assert response.ready is True
+    assert response.registry_version == event_registry.snapshot().version
+
+
+def test_get_event_type_plugins_not_ready_before_first_load(
+    plugin_runner: PluginRunner, event_registry: EventRegistry
+) -> None:
+    """Before the first route build the runner reports not-ready and names no plugins."""
+    response = plugin_runner.GetEventTypePlugins(GetEventTypePluginsRequest(), None)
+
+    assert response.ready is False
+    assert list(response.event_types) == []
 
 
 def test_get_registered_event_types_not_ready_before_first_load(
