@@ -540,6 +540,7 @@
   ],
   "canvas_sdk.commands.constants": [
     "ApproximateDate",
+    "CategoryDomain",
     "ClinicalQuantity",
     "CodeSystems",
     "Coding",

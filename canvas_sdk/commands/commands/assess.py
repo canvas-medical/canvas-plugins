@@ -6,10 +6,20 @@ from pydantic import Field
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.commands.base import _BaseCommand
-from canvas_sdk.commands.constants import ApproximateDate
+from canvas_sdk.commands.constants import ApproximateDate, CategoryDomain
 from canvas_sdk.v1.data import Condition
 
 CONDITION_VALIDATED_METHODS = frozenset({"originate", "edit"})
+
+
+def category_domain_errors(command: _BaseCommand, method: Any) -> list[InitErrorDetails]:
+    """Refuse a domain sent for an encounter diagnosis, as the command card does."""
+    domain = getattr(command, "category_domain", None)
+    box_off = getattr(command, "show_in_problem_list", None) is False
+    if method not in CONDITION_VALIDATED_METHODS or not (domain and box_off):
+        return []
+    message = "category_domain cannot be sent with show_in_problem_list=False"
+    return [command._create_error_detail("value", message, domain)]
 
 
 class AssessCommand(_BaseCommand):
@@ -22,6 +32,10 @@ class AssessCommand(_BaseCommand):
     `show_in_problem_list` records the condition as a problem list item (True) or an encounter
     diagnosis (False) when the command is committed. Leaving it out keeps the condition's current
     status, and a new condition defaults to the problem list.
+
+    `category_domain` records the domain (SDOH, functional, disability or cognitive status) a
+    problem list item belongs to. Leaving it out keeps the command's domain; it cannot be sent
+    with `show_in_problem_list=False`, since an encounter diagnosis has no domain.
     """
 
     class Meta:
@@ -38,12 +52,14 @@ class AssessCommand(_BaseCommand):
     icd10_code: str | None = None
     approximate_date_of_onset: ApproximateDate | None = None
     show_in_problem_list: bool | None = None
+    category_domain: CategoryDomain | None = None
     background: str | None = None
     status: Status | None = None
     narrative: str | None = Field(default=None, max_length=2048)
 
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
+        errors.extend(category_domain_errors(self, method))
 
         if method not in CONDITION_VALIDATED_METHODS:
             return errors

@@ -1,7 +1,9 @@
 from django.apps import apps
 from django.db import models
 
+from canvas_sdk.v1.data.assessment import Assessment
 from canvas_sdk.v1.data.base import IdentifiableModel, MetadataModel, Model, TimestampedModel
+from canvas_sdk.v1.data.condition import Condition
 
 
 class Command(TimestampedModel, IdentifiableModel):
@@ -49,6 +51,56 @@ class Command(TimestampedModel, IdentifiableModel):
             app_label=self._meta.app_label, model_name=self.anchor_object_type
         )
         return anchor_model.objects.get(dbid=self.anchor_object_dbid)
+
+    @property
+    def assessed_condition(self) -> Condition | None:
+        """The condition a committed Change Diagnosis (`updateDiagnosis`) assessed, else None.
+
+        The charted condition when the new code was one the patient has, otherwise the new
+        condition the commit recorded. Still returned after the command is entered in error.
+        """
+        condition_dbid, _ = self._update_diagnosis_targets()
+        return Condition.objects.filter(dbid=condition_dbid).first() if condition_dbid else None
+
+    @property
+    def assessment(self) -> Assessment | None:
+        """The assessment a committed Change Diagnosis recorded on `assessed_condition`, else None.
+
+        Still returned after the command is entered in error, with `entered_in_error` set.
+        """
+        condition_dbid, assessment_dbid = self._update_diagnosis_targets()
+        if assessment_dbid:
+            return Assessment.objects.filter(dbid=assessment_dbid).first()
+        if not condition_dbid:
+            return None
+        return (
+            Assessment.objects.filter(condition__dbid=condition_dbid, note__dbid=self.note_id)
+            .order_by("dbid")
+            .first()
+        )
+
+    def _update_diagnosis_targets(self) -> tuple[int | None, int | None]:
+        """The dbids of the condition and assessment a settled Change Diagnosis landed on.
+
+        A commit that assessed a condition already on the chart stores them in home-app as
+        `data["charted_condition"] = {"condition_id": ..., "snapshot": {"assessment_id": ...}}`
+        (home-app's tests pin that layout) and leaves its anchor a deleted placeholder; any other
+        commit anchors to the new condition. Data in another shape reads as nothing assessed.
+        """
+        if self.schema_key != "updateDiagnosis" or self.state not in (
+            "committed",
+            "entered_in_error",
+        ):
+            return None, None
+        charted = (self.data or {}).get("charted_condition")
+        if charted is None:
+            return self.anchor_object_dbid or None, None
+        snapshot = charted.get("snapshot") if isinstance(charted, dict) else None
+        condition_dbid = charted.get("condition_id") if isinstance(charted, dict) else None
+        assessment_dbid = snapshot.get("assessment_id") if isinstance(snapshot, dict) else None
+        if not isinstance(condition_dbid, int) or not isinstance(assessment_dbid, int):
+            return None, None
+        return condition_dbid, assessment_dbid
 
 
 class CommandEditedBy(Model):
