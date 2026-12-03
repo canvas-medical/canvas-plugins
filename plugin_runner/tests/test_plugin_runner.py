@@ -849,14 +849,14 @@ def test_handle_plugin_event_returns_expected_result(
 
 
 @pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
-def test_handle_event_skips_plugins_outside_the_audience(
+def test_handle_event_skips_plugins_outside_its_recipients(
     install_test_plugin: Path,
     plugin_runner: PluginRunner,
     load_test_plugins: None,
     db: None,
 ) -> None:
-    """An event with an audience reaches no handler of a plugin the audience does not name."""
-    event = EventRequest(type=EventType.UNKNOWN, audience=["another_plugin"])
+    """An event naming recipient plugins reaches no handler of a plugin it does not name."""
+    event = EventRequest(type=EventType.UNKNOWN, recipient_plugins=["another_plugin"])
 
     result = list(plugin_runner.HandleEvent(event, None))
 
@@ -866,14 +866,16 @@ def test_handle_event_skips_plugins_outside_the_audience(
 
 
 @pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
-def test_handle_event_reaches_plugins_in_the_audience(
+def test_handle_event_reaches_its_recipient_plugins(
     install_test_plugin: Path,
     plugin_runner: PluginRunner,
     load_test_plugins: None,
     db: None,
 ) -> None:
-    """An event with an audience reaches the handlers of the plugins it names."""
-    event = EventRequest(type=EventType.UNKNOWN, audience=["another_plugin", "example_plugin"])
+    """An event naming recipient plugins reaches the handlers of the plugins it names."""
+    event = EventRequest(
+        type=EventType.UNKNOWN, recipient_plugins=["another_plugin", "example_plugin"]
+    )
 
     result = list(plugin_runner.HandleEvent(event, None))
 

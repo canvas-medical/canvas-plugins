@@ -1609,7 +1609,7 @@ message Event {
   string source = 6;
   // plugin names; when set, only these plugins' handlers receive the event.
   // Kept out of context so handlers never see who else was sent the event.
-  repeated string audience = 7;
+  repeated string recipient_plugins = 7;
 }
 
 // One tool call an agent's tool loop dispatched. Arguments and results are
