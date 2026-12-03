@@ -380,6 +380,20 @@ def test_manifest_rejects_malformed_catalog_listing(
 
 
 @pytest.mark.parametrize(
+    "line", [{"unit": "token", "markup_bps": 1500}, {"unit": " Tokens ", "price_per_unit": "0.01"}]
+)
+def test_manifest_refuses_a_token_pricing_line_with_a_sentence_naming_the_flags(
+    handler_manifest_example: dict, line: dict
+) -> None:
+    """A `token` pricing line gets a sentence naming token_based_pricing and token_markup_bps."""
+    handler_manifest_example["catalog"] = {**MINIMAL, "pricing": [line]}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert "token_based_pricing" in error.value.message
+    assert "token_markup_bps" in error.value.message
+
+
+@pytest.mark.parametrize(
     "video",
     [
         {"url": "https://youtu.be/dQw4w9WgXcQ"},

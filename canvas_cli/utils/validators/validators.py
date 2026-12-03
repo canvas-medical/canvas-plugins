@@ -146,6 +146,17 @@ def validate_manifest_file(manifest_json: dict) -> None:
                 "catalog video is named by its slug in the Canvas video library, as "
                 '{"library": "chart-chat"}, and the library holds its poster.'
             )
+        if (
+            len(error.path) >= 3
+            and list(error.path)[:2] == ["catalog", "pricing"]
+            and error.validator == "not"
+        ):
+            raise ValidationError(
+                "catalog pricing lists what a customer pays per unit, and tokens are not a unit. "
+                'Declare how an agent\'s tokens bill with "token_based_pricing": true and '
+                '"token_markup_bps", or "token_based_pricing": false to include them in a '
+                "priced unit."
+            )
         if error.path and len(error.path) and error.path[0] == "tags":
             if error.validator == "enum":
                 tag_value_warnings.append(error)
