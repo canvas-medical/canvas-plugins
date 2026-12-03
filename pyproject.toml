@@ -276,12 +276,6 @@ match = "main"
 prerelease = false
 
 [tool.uv]
-# The 3.15-only floors in [project] dependencies keep older releases installable
-# for consumers on 3.11 to 3.14; these give the lock one version for every Python.
-constraint-dependencies = [
-  "psycopg>=3.3.6",
-  "pydantic>=2.14.0"
-]
 # Resolve against the index as it stood 7 days ago, so a release published
 # minutes ago cannot change a lock or a CI run. This lives here rather than in
 # each contributor's uv config so that every machine, CI, and the semantic
