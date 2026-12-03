@@ -1,6 +1,23 @@
 # CHANGELOG
 
 
+## v1.29.1 (2026-12-03)
+
+### Bug Fixes
+
+- Keep the patient's questions and the diagnosis each problem was given when structuring a visit
+  ([#2055](https://github.com/canvas-medical/canvas-plugins/pull/2055),
+  [`ffba9b3`](https://github.com/canvas-medical/canvas-plugins/commit/ffba9b33952b8875aeacf23403399fe26f0d4aaf))
+
+### Continuous Integration
+
+- Require a linked Jira ticket on pull requests
+  ([#2059](https://github.com/canvas-medical/canvas-plugins/pull/2059),
+  [`b3dae55`](https://github.com/canvas-medical/canvas-plugins/commit/b3dae55d3a1388806418d3ee291fca44b87f6cfc))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
 ## v1.29.0 (2026-12-02)
 
 ### Features
