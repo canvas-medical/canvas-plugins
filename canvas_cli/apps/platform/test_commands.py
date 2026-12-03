@@ -4474,8 +4474,8 @@ def test_a_platform_that_still_requires_a_prefix_stops_the_deploy_before_git(
 def test_config_on_a_name_two_publishers_share_fails_closed(
     mock_update: Mock, requests_mock: requests_mock_module.Mocker, signed_in: None
 ) -> None:
-    """S7: an ambiguous name is refused with Platform's sentence rather than written through
-    credentials.ini, which would change an instance behind Platform's back.
+    """S7: an ambiguous name is refused with Platform's sentence naming the publishers rather
+    than written through credentials.ini, which would change an instance behind Platform's back.
     """
     sentence = (
         "Acme and Big Leap Health both publish intake. Name the publisher to choose one "
@@ -4491,7 +4491,9 @@ def test_config_on_a_name_two_publishers_share_fails_closed(
     result = runner.invoke(app, ["config", "set", "intake", "A=1", "--instance", "acme-staging"])
 
     assert result.exit_code == 1, result.output
-    assert sentence in " ".join(result.output.split())
+    shown = " ".join(result.output.split())
+    assert "Acme and Big Leap Health both publish intake." in shown
+    assert "Name the publisher" not in shown
     assert "does not manage" not in result.output
     assert not [r for r in requests_mock.request_history if r.method == "PUT"]
     mock_update.assert_not_called()

@@ -1364,9 +1364,9 @@ def _managed(
     plugin platform manages for the person (see ``_managed_record``) goes through platform, each
     ``--instance`` must be one platform manages for the person, and any other plugin
     aimed at a Canvas instance, or named with no ``--instance``, ``--host`` or
-    credentials.ini default, is refused with the way to sign out, led by Platform's own
-    sentence when several publishers share the name (plus a hint to pass ``--instance``
-    when none was given); with no ``--instance``
+    credentials.ini default, is refused with the way to sign out, led by Platform's
+    sentence naming the publishers when several share the name (plus a hint to pass
+    ``--instance`` when none was given); with no ``--instance``
     or ``--host`` and no credentials.ini default, or a default that is a Canvas instance,
     platform is asked first. Signed out, the answer is None: the caller uses
     credentials.ini, and the deprecation notice for ``command`` is printed when the
@@ -1385,7 +1385,8 @@ def _managed(
     Raises:
         click.ClickException: Signed in, and platform does not manage the plugin or an
             ``--instance``. When several publishers share the name and none could be chosen,
-            the message is Platform's sentence naming them, then "Canvas Platform could not
+            the message is Platform's sentence naming them, without its ask for a publisher
+            (an option these commands lack), then "Canvas Platform could not
             choose one by the install on <slugs>." (the ``--instance`` slugs that answered
             ambiguously), or a hint to pass ``--instance`` when none was given. Each
             ``--instance`` is checked with ``require_managed`` before that cause is shown,
@@ -1418,7 +1419,9 @@ def _managed(
             # publisher sentence Platform gives for it.
             for slug in dict.fromkeys(instances):
                 require_managed(client, slug)
-            cause = error.message
+            # Platform's sentence names the publishers, then asks for a publisher, which
+            # only `canvas clone` takes, so the ask is cut and the --instance advice follows.
+            cause = error.message.split(" Name the publisher", 1)[0]
             if instances:
                 named: str = ", ".join(answered[:-1])
                 named = f"{named} and {answered[-1]}" if named else answered[-1]

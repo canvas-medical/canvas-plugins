@@ -1045,6 +1045,12 @@ PDMP_SENTENCE: str = (
     "publisher to choose one (publisher big-leap-health or canvas-medical-dashboard-team or "
     "innermost or metamorphosis or neuroglow or transformtxk)."
 )
+# The part of PDMP_SENTENCE the commands show: its ask for a publisher names an option
+# only `canvas clone` takes, so it is cut.
+PDMP_PUBLISHERS: str = (
+    "Big Leap Health, Canvas Medical Dashboard Team, InnerMost Psychiatric Services, "
+    "Metamorphosis, NeuroGlow and Transformative Wellness all publish pdmp_bamboo."
+)
 INSTANCE_HINT: str = " Name an instance with --instance to choose the one installed there."
 
 
@@ -1162,10 +1168,12 @@ def test_a_platform_that_ignores_instance_still_answers_with_its_sentence(
 
     # The person must learn which publishers exist; writing through credentials.ini would hide it.
     assert result.exit_code == 1
-    assert PDMP_SENTENCE in result.stderr
+    assert PDMP_PUBLISHERS in result.stderr
     assert INSTANCE_HINT not in result.stderr
-    assert PDMP_SENTENCE + " Canvas Platform could not choose one by the install on training." in (
-        result.stderr
+    assert "Name the publisher" not in result.stderr
+    assert (
+        PDMP_PUBLISHERS + " Canvas Platform could not choose one by the install on training."
+        in result.stderr
     )
     assert "sign out with `canvas logout`" in result.stderr
     assert "does not manage" not in result.stderr
@@ -1176,7 +1184,7 @@ def test_a_platform_that_ignores_instance_still_answers_with_its_sentence(
 def test_every_instance_that_settles_nothing_is_named(
     requests_mock: requests_mock_module.Mocker, signed_in: None
 ) -> None:
-    """Platform's sentence asks for a publisher these commands cannot take, so the person is
+    """Platform's sentence names the publishers but not the instances, so the person is
     told which instances' installs did not settle it.
     """
     _pdmp_ambiguous(requests_mock)
@@ -1256,13 +1264,14 @@ def test_the_first_ambiguity_sentence_is_the_one_shown(
     """Platform's sentence can differ per instance for staff and actor tokens, and the person
     reads the first instance's.
     """
-    first: str = "Name the publisher to choose one (publisher alpha or beta)."
-    second: str = "Name the publisher to choose one (publisher gamma or delta)."
+    first: str = "Alpha and Beta both publish pdmp_bamboo."
+    second: str = "Gamma and Delta both publish pdmp_bamboo."
+    ask: str = " Name the publisher to choose one (publisher alpha or beta)."
     for slug, sentence in (("training", first), ("metamorphosis", second)):
         requests_mock.get(
             f"{API}/plugins/{PDMP}?instance={slug}",
             status_code=409,
-            json={"code": "ambiguous", "error": sentence},
+            json={"code": "ambiguous", "error": sentence + ask},
         )
     requests_mock.get(
         f"{API}/instances",
@@ -1334,7 +1343,7 @@ def test_an_ambiguous_name_without_an_instance_says_to_name_one(
 
     # Nothing says which publisher's plugin is meant, so the person is told how to say so.
     assert result.exit_code == 1
-    assert PDMP_SENTENCE + INSTANCE_HINT in result.stderr
+    assert PDMP_PUBLISHERS + INSTANCE_HINT in result.stderr
     assert "sign out with `canvas logout`" in result.stderr
     mock.assert_not_called()
 
@@ -1364,7 +1373,7 @@ def test_an_ambiguous_name_with_a_canvas_credentials_ini_default_is_refused_with
 
     # Writing through credentials.ini would change an instance behind Platform's back.
     assert result.exit_code == 1
-    assert PDMP_SENTENCE + INSTANCE_HINT in result.stderr
+    assert PDMP_PUBLISHERS + INSTANCE_HINT in result.stderr
     mock.assert_not_called()
 
 
@@ -1422,7 +1431,7 @@ def test_an_instance_that_settles_nothing_refuses_the_whole_command(
     # Product reason: nothing on acme says which publisher's plugin belongs there, and one
     # deployment carries one publisher, so none is guessed.
     assert result.exit_code == 1
-    assert PDMP_SENTENCE + " Canvas Platform could not choose one by the install on acme." in (
+    assert PDMP_PUBLISHERS + " Canvas Platform could not choose one by the install on acme." in (
         result.stderr
     )
     assert INSTANCE_HINT not in result.stderr
