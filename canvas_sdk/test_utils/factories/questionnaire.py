@@ -93,6 +93,7 @@ class QuestionnaireFactory(factory.django.DjangoModelFactory[Questionnaire]):
     search_tags = ""
     use_in_shx = False
     carry_forward = "off"
+    plugin_name = ""
 
 
 class QuestionnaireQuestionMapFactory(factory.django.DjangoModelFactory[QuestionnaireQuestionMap]):

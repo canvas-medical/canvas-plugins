@@ -1,7 +1,13 @@
+import pytest
 from django.db import models
 from django.db.models import Q
 
-from canvas_sdk.v1.data.questionnaire import InterviewQuerySet, InterviewQuestionResponse
+from canvas_sdk.test_utils.factories import QuestionnaireFactory
+from canvas_sdk.v1.data.questionnaire import (
+    InterviewQuerySet,
+    InterviewQuestionResponse,
+    Questionnaire,
+)
 from canvas_sdk.value_set.value_set import ValueSet
 
 
@@ -34,3 +40,27 @@ def test_interview_question_response_exposes_the_date_answer() -> None:
     field = InterviewQuestionResponse._meta.get_field("response_option_date")
     assert isinstance(field, models.DateField)
     assert field.null
+
+
+def test_questionnaire_exposes_the_creating_plugin() -> None:
+    """The plugin that created a questionnaire is exposed by name, blank when none did."""
+    field = Questionnaire._meta.get_field("plugin_name")
+    assert isinstance(field, models.CharField)
+    assert field.max_length == 256
+    assert not field.null
+
+
+@pytest.mark.django_db
+def test_excluding_plugins_keeps_questionnaires_no_plugin_created() -> None:
+    """Excluding plugin names keeps questionnaires with a blank plugin_name."""
+    QuestionnaireFactory.create(name="From example_plugin", plugin_name="example_plugin")
+    QuestionnaireFactory.create(name="From other_plugin", plugin_name="other_plugin")
+    QuestionnaireFactory.create(name="From no plugin", plugin_name="")
+
+    names = set(
+        Questionnaire.objects.exclude(plugin_name__in=["example_plugin"]).values_list(
+            "name", flat=True
+        )
+    )
+
+    assert names == {"From other_plugin", "From no plugin"}
