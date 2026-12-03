@@ -15,13 +15,6 @@ do
     esac
 done
 
-# grpcio-tools is not installed on Python 3.15: its 3.15 wheels need protobuf 7, and
-# the SDK runtime is on protobuf 6.
-if ! python -c 'import grpc_tools' 2>/dev/null; then
-  echo "grpc_tools is not installed for $(python --version). Run this on Python 3.14 or earlier, e.g. 'uv run --python 3.14 bin/generate-protobufs'." >&2
-  exit 1
-fi
-
 echo "Generating Python code from Protobufs in \"${input_dir}\" to \"${output_dir}\"..."
 
 python \
