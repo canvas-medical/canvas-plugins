@@ -427,6 +427,19 @@ manifest_schema = {
                     "required": ["does", "does_not", "runs_when", "models"],
                     "additionalProperties": False,
                 },
+                "token_based_pricing": {
+                    "description": (
+                        "Whether an agent's tokens bill to the organization at token_markup_bps "
+                        "over list price. False means the pricing units include them."
+                    ),
+                    "type": "boolean",
+                },
+                "token_markup_bps": {
+                    "description": "What a token-priced agent's tokens bill at over list price, in basis points (1500 is 15%).",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                },
                 "pricing": {
                     "description": "What Canvas charges, in the order the catalog lists it. Leave it out for a plugin with no charge.",
                     "type": "array",
@@ -504,31 +517,53 @@ manifest_schema = {
                     "if": {"properties": {"kind": {"const": "agent"}}, "required": ["kind"]},
                     "then": {"required": ["agent"]},
                     "else": {"not": {"required": ["agent"]}},
-                }
+                },
+                {
+                    "description": "An agent says how its tokens bill; a deterministic plugin calls no model.",
+                    "if": {"properties": {"kind": {"const": "agent"}}, "required": ["kind"]},
+                    "then": {"required": ["token_based_pricing"]},
+                    "else": {
+                        "not": {
+                            "anyOf": [
+                                {"required": ["token_based_pricing"]},
+                                {"required": ["token_markup_bps"]},
+                            ]
+                        }
+                    },
+                },
+                {
+                    "description": "Token pricing needs a markup; tokens included need a priced unit to be included in.",
+                    "if": {
+                        "properties": {"token_based_pricing": {"const": True}},
+                        "required": ["token_based_pricing"],
+                    },
+                    "then": {"required": ["token_markup_bps"]},
+                    "else": {
+                        "not": {"required": ["token_markup_bps"]},
+                        "if": {"required": ["token_based_pricing"]},
+                        "then": {"required": ["pricing"]},
+                    },
+                },
             ],
         },
         "catalog_pricing_component": {
             "description": (
                 "One unit Canvas charges for, in the singular, and its price as a string of US "
-                "dollars with at most four decimal places. The 'token' unit has no price, "
-                "since the inference gateway prices tokens by model; its markup_bps is what a "
-                "Canvas agent's tokens bill at over list price, in basis points (1500 is 15%). "
-                "A unit appears once, matched without regard to case, which Platform checks "
-                "at push."
+                "dollars with at most four decimal places. Tokens are not a unit: an agent's "
+                "token_based_pricing says how they bill. A unit appears once, matched without "
+                "regard to case, which Platform checks at push."
             ),
             "type": "object",
             "properties": {
-                "unit": {"$ref": "#/$defs/catalog_text", "maxLength": 40},
+                "unit": {
+                    "$ref": "#/$defs/catalog_text",
+                    "maxLength": 40,
+                    "not": {"pattern": r"^\s*[Tt][Oo][Kk][Ee][Nn][Ss]?\s*$"},
+                },
                 "price_per_unit": {"type": "string", "pattern": r"^\d{1,8}(\.\d{1,4})?$"},
-                "markup_bps": {"type": "integer", "minimum": 0, "maximum": 10000},
             },
-            "required": ["unit"],
+            "required": ["unit", "price_per_unit"],
             "additionalProperties": False,
-            "if": {
-                "properties": {"unit": {"pattern": r"^\s*[Tt][Oo][Kk][Ee][Nn]\s*$"}},
-            },
-            "then": {"not": {"required": ["price_per_unit"]}},
-            "else": {"required": ["price_per_unit"], "not": {"required": ["markup_bps"]}},
         },
         "catalog_text": {
             "description": "Text with at least one character that is not whitespace.",
