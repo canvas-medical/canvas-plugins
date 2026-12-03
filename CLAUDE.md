@@ -43,7 +43,7 @@ event-driven plugin SDK and runtime for Canvas Medical EHR. published as the `ca
 ## tooling
 
 - **python**: 3.11 through 3.15 (requires >=3.11, <3.16)
-- **package manager**: `uv` (>=0.8.0)
+- **package manager**: `uv` (>=0.11.8)
 - **build**: hatchling
 - **release**: python-semantic-release, tag-based versioning
 
