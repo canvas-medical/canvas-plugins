@@ -21,6 +21,9 @@ from canvas_sdk.v1.data import Appointment as AppointmentDataModel
 from canvas_sdk.v1.data.appointment import AppointmentProgressStatus
 from canvas_sdk.v1.data.note import CurrentNoteStateEvent, NoteStates, NoteType, NoteTypeCategories
 
+# The appointment the mocked queries report as its note's current appointment.
+CURRENT_APPOINTMENT_ID = uuid4()
+
 
 @pytest.fixture
 def mock_db_queries() -> Generator[dict[str, MagicMock]]:
@@ -43,6 +46,7 @@ def mock_db_queries() -> Generator[dict[str, MagicMock]]:
             NoteTypeCategories.APPOINTMENT,
             NoteStates.BOOKED,
         )
+        mock_appointment.filter.return_value.order_by.return_value.values_list.return_value.first.return_value = CURRENT_APPOINTMENT_ID
 
         # Note type default behavior
         mock_note_type.values_list.return_value.filter.return_value.get.return_value = (
@@ -339,19 +343,25 @@ def test_appointment_partial_update(mock_db_queries: dict[str, MagicMock]) -> No
 def test_appointment_nonexistent_references(
     mock_db_queries: dict[str, MagicMock], valid_appointment_data: dict[str, Any]
 ) -> None:
-    """Test validation when referenced entities don't exist."""
+    """Each missing reference is refused with an error naming its ID."""
     mock_db_queries["patient"].filter.return_value.exists.return_value = False
     mock_db_queries["practice_location"].filter.return_value.exists.return_value = False
+    mock_db_queries["staff"].filter.return_value.exists.return_value = False
 
     appointment = Appointment(**valid_appointment_data)
 
     with pytest.raises(ValidationError) as exc_info:
         appointment.create()
 
-    errors = exc_info.value.errors()
-    error_messages = [str(e) for e in errors]
-    assert any("Practice location with ID" in msg for msg in error_messages)
-    assert any("Patient with ID" in msg for msg in error_messages)
+    messages = {error["msg"] for error in exc_info.value.errors()}
+    assert {
+        (
+            f"Practice location with ID {valid_appointment_data['practice_location_id']} "
+            "does not exist."
+        ),
+        f"Provider with ID {valid_appointment_data['provider_id']} does not exist.",
+        f"Patient with ID {valid_appointment_data['patient_id']} does not exist.",
+    } <= messages
 
 
 def test_appointment_update_nonexistent_appointment(mock_db_queries: dict[str, MagicMock]) -> None:
@@ -411,7 +421,7 @@ def test_update_appointment_parent_appointment_equals_instance_id(
 
 def test_appointment_reschedule_success(mock_db_queries: dict[str, MagicMock]) -> None:
     """Test successful appointment reschedule."""
-    appointment = Appointment(instance_id=str(uuid4()))
+    appointment = Appointment(instance_id=str(CURRENT_APPOINTMENT_ID))
     appointment.start_time = datetime.datetime.now()
     appointment.duration_minutes = 45
 
@@ -425,7 +435,7 @@ def test_appointment_reschedule_success(mock_db_queries: dict[str, MagicMock]) -
 
 def test_appointment_reschedule_no_changes_fails(mock_db_queries: dict[str, MagicMock]) -> None:
     """Test that reschedule with no changes raises error."""
-    appointment = Appointment(instance_id=str(uuid4()))
+    appointment = Appointment(instance_id=str(CURRENT_APPOINTMENT_ID))
 
     with pytest.raises(ValueError) as exc_info:
         appointment.reschedule()
@@ -578,6 +588,58 @@ def test_appointment_reschedule_names_a_state_this_sdk_does_not_know_by_its_code
     assert "its note is ZZZ; only booked, reverted or scheduling" in errors[0]["msg"]
 
 
+def _rescheduled(original: AppointmentDataModel) -> AppointmentDataModel:
+    """The appointment a reschedule of ``original`` leaves on the same note, booked again."""
+    original.status = AppointmentProgressStatus.CANCELLED
+    original.save()
+    return AppointmentDataModel.objects.create(
+        patient=original.patient,
+        note=original.note,
+        provider=original.provider,
+        location=original.location,
+        start_time=timezone.now(),
+        duration_minutes=30,
+        status=AppointmentProgressStatus.CONFIRMED,
+        telehealth_instructions_sent=False,
+        appointment_rescheduled_from=original,
+    )
+
+
+@pytest.mark.django_db
+def test_appointment_reschedule_rejects_an_appointment_that_was_already_rescheduled() -> None:
+    """A second reschedule of the same appointment is refused and names the current one.
+
+    The first reschedule leaves the original on the note and books the note again, so the
+    original passes the note checks and only the appointment check stops a third
+    appointment from being added beside the current one.
+    """
+    original = _appointment_with_note(NoteTypeCategories.APPOINTMENT, NoteStates.BOOKED)
+    current = _rescheduled(original)
+
+    with pytest.raises(ValidationError) as exc_info:
+        Appointment(instance_id=str(original.id), start_time=datetime.datetime.now()).reschedule()
+
+    messages = [error["msg"] for error in exc_info.value.errors()]
+    expected = (
+        f"Appointment with ID {original.id} cannot be rescheduled because it has already been "
+        f"rescheduled; reschedule the note's current appointment {current.id} instead."
+    )
+    assert messages == [expected]
+
+
+@pytest.mark.django_db
+def test_appointment_reschedule_allows_the_appointment_a_reschedule_created() -> None:
+    """The note's current appointment can be rescheduled after an earlier reschedule."""
+    original = _appointment_with_note(NoteTypeCategories.APPOINTMENT, NoteStates.BOOKED)
+    current = _rescheduled(original)
+
+    effect = Appointment(
+        instance_id=str(current.id), start_time=datetime.datetime.now()
+    ).reschedule()
+
+    assert effect.type == EffectType.RESCHEDULE_APPOINTMENT
+
+
 @pytest.mark.django_db
 def test_appointment_reschedule_of_missing_appointment_reports_only_that_it_does_not_exist() -> (
     None
@@ -594,7 +656,7 @@ def test_appointment_reschedule_of_missing_appointment_reports_only_that_it_does
 
 @pytest.mark.django_db
 def test_appointment_update_allows_cancelled_appointment() -> None:
-    """Updating a cancelled appointment in place is still allowed."""
+    """Updating a cancelled appointment in place is allowed."""
     appointment = _appointment_with_note(NoteTypeCategories.APPOINTMENT, NoteStates.CANCELLED)
 
     effect = Appointment(
@@ -624,7 +686,7 @@ def test_appointment_reschedule_rejects_note_that_is_no_longer_an_appointment_no
 
 @pytest.mark.django_db
 def test_appointment_update_allows_note_that_is_no_longer_an_appointment_note() -> None:
-    """Updating in place is still allowed after the appointment's note is checked in."""
+    """Updating in place is allowed after the appointment's note is checked in."""
     appointment = _appointment_with_note(NoteTypeCategories.ENCOUNTER, NoteStates.CONVERTED)
 
     effect = Appointment(
@@ -638,7 +700,7 @@ def test_appointment_reschedule_with_multiple_fields(
     mock_db_queries: dict[str, MagicMock],
 ) -> None:
     """Test rescheduling with multiple modified fields."""
-    appointment = Appointment(instance_id=str(uuid4()))
+    appointment = Appointment(instance_id=str(CURRENT_APPOINTMENT_ID))
     appointment.start_time = datetime.datetime.now()
     appointment.duration_minutes = 60
     appointment.meeting_link = "https://new-reschedule-link.com"
