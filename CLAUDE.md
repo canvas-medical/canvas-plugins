@@ -72,3 +72,4 @@ uv run python -m plugin_runner.generate_allowed_imports  # update import allowli
 - CI tests against python 3.11 and 3.12 matrix
 - example plugins each tested independently in CI
 - integration tests dispatched to the canvas repo
+- the `Jira ticket linked` check fails unless the PR body links a `canvasmedical.atlassian.net/browse/<KEY>` ticket; label a PR that isn't customer-facing, including a bot's dependency bump, `Jira: Not Required`
