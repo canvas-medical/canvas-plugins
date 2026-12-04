@@ -1,6 +1,16 @@
 # CHANGELOG
 
 
+## v1.30.0 (2026-12-04)
+
+### Features
+
+- Support Python 3.15 ([#1996](https://github.com/canvas-medical/canvas-plugins/pull/1996),
+  [`fe247c9`](https://github.com/canvas-medical/canvas-plugins/commit/fe247c908b5a664852895c9fe7f13eb4c5246e61))
+
+Co-authored-by: José Magalhães <jose.magalhaes@canvasmedical.com>
+
+
 ## v1.29.1 (2026-12-03)
 
 ### Bug Fixes
