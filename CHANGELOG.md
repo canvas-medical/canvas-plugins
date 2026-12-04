@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v1.31.0 (2026-12-04)
+
+### Features
+
+- Add effects that text and email a patient through Canvas
+  ([#2051](https://github.com/canvas-medical/canvas-plugins/pull/2051),
+  [`7c10a54`](https://github.com/canvas-medical/canvas-plugins/commit/7c10a54c1b013ed5d353c74d45f0ac0f585bc8af))
+
+
 ## v1.30.0 (2026-12-04)
 
 ### Features
