@@ -9,12 +9,14 @@ from canvas_sdk.v1.data import (
     Patient,
     PatientAddress,
     PatientContactPerson,
+    PatientContactPoint,
     PatientFacilityAddress,
     PatientKnownLocation,
     PatientParentGuardian,
     PatientPhoto,
     PatientTribalAffiliationCoding,
 )
+from canvas_sdk.v1.data.common import ContactPointState, ContactPointSystem, ContactPointUse
 
 
 class PatientAddressFactory(factory.django.DjangoModelFactory[PatientAddress]):
@@ -79,6 +81,25 @@ class PatientContactPersonFactory(factory.django.DjangoModelFactory[PatientConta
     patient = factory.SubFactory(PatientFactory)
     name = factory.Faker("name")
     email = factory.Faker("email")
+
+
+class PatientContactPointFactory(factory.django.DjangoModelFactory[PatientContactPoint]):
+    """Factory for creating a verified, consented phone number for a patient."""
+
+    class Meta:
+        model = PatientContactPoint
+
+    patient = factory.SubFactory(PatientFactory)
+    system = ContactPointSystem.PHONE
+    value = "5555550100"
+    use = ContactPointUse.MOBILE
+    use_notes = ""
+    rank = 1
+    state = ContactPointState.ACTIVE
+    has_consent = True
+    last_verified = factory.LazyFunction(lambda: datetime.datetime.now(datetime.UTC))
+    verification_token = ""
+    opted_out = False
 
 
 class PatientKnownLocationFactory(factory.django.DjangoModelFactory[PatientKnownLocation]):
