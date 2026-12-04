@@ -213,3 +213,19 @@ def test_notification_empty_channels_reports_only_no_channels() -> None:
     errors = _errors(SendPatientNotification(patient_id=patient.id, body="hi", channels=[]))
     assert "No channels requested" in errors
     assert "no eligible contact point" not in errors
+
+
+@pytest.mark.django_db
+def test_text_body_length_limit() -> None:
+    """A text body may be up to 1600 characters, for both the text and the notification."""
+    patient = _patient()
+    PatientContactPointFactory.create(patient=patient)
+
+    SendPatientText(patient_id=patient.id, body="a" * 1600).apply()
+    SendPatientNotification(patient_id=patient.id, body="a" * 1600, channels=["text"]).apply()
+    assert "Text body is longer than 1600 characters" in _errors(
+        SendPatientText(patient_id=patient.id, body="a" * 1601)
+    )
+    assert "Text body is longer than 1600 characters" in _errors(
+        SendPatientNotification(patient_id=patient.id, body="a" * 1601, channels=["text"])
+    )

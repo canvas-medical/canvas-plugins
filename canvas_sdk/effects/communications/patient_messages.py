@@ -8,6 +8,9 @@ from canvas_sdk.v1.data.common import ContactPointState, ContactPointSystem
 
 Channel = Literal["text", "email"]
 
+# Carriers refuse longer texts.
+MAX_TEXT_BODY_LENGTH = 1600
+
 CHANNEL_SYSTEMS: dict[str, str] = {
     "text": ContactPointSystem.PHONE,
     "email": ContactPointSystem.EMAIL,
@@ -31,7 +34,17 @@ def has_eligible_contact_point(patient_id: str, channel: str) -> bool:
 
 
 class _SendPatientMessageEffect(_BaseEffect):
-    """Base for effects that message a patient through Canvas's own Twilio and SendGrid."""
+    """Base for effects that message a patient through Canvas.
+
+    A successful ``apply()`` means Canvas accepted the message for sending, not that it was
+    delivered. Whether and where it is sent is decided at send time: the instance must have
+    patient messaging enabled for the channel, and the patient's contact points are checked
+    again then. Canvas sends to the top-ranked eligible contact point.
+
+    Canvas retries temporary provider failures itself and reports no result back to the
+    plugin; ``.set_async(max_retries=...)`` does not change retries for these effects. The
+    same message to the same patient on the same channel is sent at most once an hour.
+    """
 
     patient_id: str
 
@@ -40,6 +53,15 @@ class _SendPatientMessageEffect(_BaseEffect):
 
     def _content_errors(self) -> list[InitErrorDetails]:
         return []
+
+    def _text_body_errors(self, body: str) -> list[InitErrorDetails]:
+        if len(body) <= MAX_TEXT_BODY_LENGTH:
+            return []
+        return [
+            self._create_error_detail(
+                "value", f"Text body is longer than {MAX_TEXT_BODY_LENGTH} characters", body
+            )
+        ]
 
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
@@ -73,7 +95,11 @@ class _SendPatientMessageEffect(_BaseEffect):
 
 
 class SendPatientText(_SendPatientMessageEffect):
-    """Text the patient's top-ranked eligible phone number."""
+    """Text the patient's top-ranked eligible phone number.
+
+    A number that cannot take texts is skipped for the next eligible one. The body is at most
+    ``MAX_TEXT_BODY_LENGTH`` characters.
+    """
 
     class Meta:
         effect_type = EffectType.SEND_PATIENT_TEXT
@@ -84,9 +110,9 @@ class SendPatientText(_SendPatientMessageEffect):
         return ["text"]
 
     def _content_errors(self) -> list[InitErrorDetails]:
-        if self.body.strip():
-            return []
-        return [self._create_error_detail("value", "Text body is empty", self.body)]
+        if not self.body.strip():
+            return [self._create_error_detail("value", "Text body is empty", self.body)]
+        return self._text_body_errors(self.body)
 
     @property
     def values(self) -> dict[str, Any]:
@@ -95,7 +121,10 @@ class SendPatientText(_SendPatientMessageEffect):
 
 
 class SendPatientEmail(_SendPatientMessageEffect):
-    """Email the patient's top-ranked eligible email address."""
+    """Email the patient's top-ranked eligible email address.
+
+    The HTML is sanitized before sending: scripts, forms and positioning styles are removed.
+    """
 
     class Meta:
         effect_type = EffectType.SEND_PATIENT_EMAIL
@@ -128,7 +157,8 @@ class SendPatientEmail(_SendPatientMessageEffect):
 class SendPatientNotification(_SendPatientMessageEffect):
     """Message the patient on every requested channel that has an eligible contact point.
 
-    Valid when at least one requested channel qualifies; Canvas sends only on those.
+    Valid when at least one requested channel qualifies; Canvas sends only on those. Each
+    channel follows the rules of ``SendPatientText`` or ``SendPatientEmail``.
     """
 
     class Meta:
@@ -158,6 +188,8 @@ class SendPatientNotification(_SendPatientMessageEffect):
             for name in required[channel]
             if not (getattr(self, name) or "").strip()
         )
+        if "text" in self.channels and self.body:
+            errors.extend(self._text_body_errors(self.body))
         return errors
 
     @property
