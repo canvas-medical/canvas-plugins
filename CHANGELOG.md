@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v1.31.1 (2026-12-04)
+
+### Bug Fixes
+
+- Refuse rescheduling a cancelled or no-show appointment (KOALA-7271)
+  ([#2058](https://github.com/canvas-medical/canvas-plugins/pull/2058),
+  [`9369c26`](https://github.com/canvas-medical/canvas-plugins/commit/9369c2689b42536ff5dc0283c4af38bb40af495a))
+
+
 ## v1.31.0 (2026-12-04)
 
 ### Features
