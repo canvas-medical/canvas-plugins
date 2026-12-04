@@ -16,9 +16,12 @@ class UpdateDiagnosisCommand(BaseCommand):
     When `new_condition_code` is a code the patient already has on the chart, committing assesses
     that condition instead of recording a new one, and `approximate_date_of_onset`,
     `show_in_problem_list`, `category_domain` and `status` apply to it as they do on an Assess.
-    Leaving them out keeps the charted condition's onset, problem list status and domain. For a
-    code not on the chart they are ignored, and the new condition keeps the changed one's
-    categories.
+    Leaving them out keeps the charted condition's onset, problem list status and domain, and
+    `category_domain` can set a domain but not clear one. Canvas refuses them with a code not on
+    the chart, since the card shows them only for a charted condition, and the new condition keeps
+    the changed one's categories; an edit to such a code clears them. A `category_domain` with
+    `show_in_problem_list=False` is refused here when both are sent together, and at commit when
+    the stored pair has them.
 
     After the commit, `Command.assessed_condition` and `Command.assessment` return the condition
     and the assessment it landed on, on either path.
