@@ -136,6 +136,7 @@ class Questionnaire(TimestampedModel, IdentifiableModel):
     questions = models.ManyToManyField(Question, through="v1.QuestionnaireQuestionMap")
     use_in_shx = models.BooleanField()
     carry_forward = models.TextField()
+    plugin_name = models.CharField(max_length=256)
 
 
 class QuestionnaireQuestionMap(TimestampedModel):
