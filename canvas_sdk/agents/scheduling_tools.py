@@ -21,6 +21,7 @@ from canvas_sdk.agents.capabilities import Capability
 from canvas_sdk.agents.document_tools import _matching_patients
 from canvas_sdk.agents.standard_tools import standard_tools
 from canvas_sdk.agents.tool_registry import FilterSpec, require_patient_id
+from canvas_sdk.effects.note.appointment import RESCHEDULABLE_STATES_IN_WORDS
 from canvas_sdk.effects.note.appointment import Appointment as AppointmentEffect
 from canvas_sdk.utils.appointment_slots import AppointmentSlotsHttp, SlotSearchError
 from canvas_sdk.v1.data import Appointment, PracticeLocation, Staff
@@ -361,8 +362,10 @@ def _book_appointment(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> dict
         "time find_appointment_slots offered (pass reschedule_appointment_id there so the "
         "current time shows as open). Canvas cancels the appointment and books a new one "
         "with a new id, which find_appointments returns once applied. Takes effect when "
-        "applied: confirm with the person first. A patient already checked in cannot be "
-        "rescheduled."
+        "applied: confirm with the person first. Only a "
+        f"{RESCHEDULABLE_STATES_IN_WORDS} appointment can be rescheduled, so a canceled, "
+        "no-show or checked-in one cannot, and only by its current id: once an appointment "
+        "is rescheduled, its old id is refused."
     ),
     input_schema={
         "type": "object",

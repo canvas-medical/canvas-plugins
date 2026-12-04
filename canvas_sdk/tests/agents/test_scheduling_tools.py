@@ -17,7 +17,7 @@ from canvas_sdk.test_utils.factories import (
 )
 from canvas_sdk.utils.appointment_slots import Slot, SlotSearchError
 from canvas_sdk.v1.data import Appointment
-from canvas_sdk.v1.data.note import NoteTypeCategories
+from canvas_sdk.v1.data.note import CurrentNoteStateEvent, NoteStates, NoteTypeCategories
 
 # Bookings must be ahead of now, so the times are relative to it.
 START = (datetime.now(UTC) + timedelta(days=3)).replace(hour=9, minute=0, second=0, microsecond=0)
@@ -34,7 +34,11 @@ def _data(effect: Any) -> dict[str, Any]:
 
 
 def _appointment(patient: Any) -> Appointment:
-    note = NoteFactory.create(patient=patient)
+    note = NoteFactory.create(
+        patient=patient,
+        note_type_version=NoteTypeFactory.create(category=NoteTypeCategories.APPOINTMENT),
+    )
+    CurrentNoteStateEvent.objects.create(note=note, state=NoteStates.BOOKED)
     return Appointment.objects.create(
         patient=patient,
         note=note,

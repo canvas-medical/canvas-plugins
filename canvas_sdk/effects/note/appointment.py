@@ -10,9 +10,30 @@ from canvas_sdk.base import TrackableFieldsModel
 from canvas_sdk.effects import Effect, EffectType
 from canvas_sdk.effects.base import _BaseEffect
 from canvas_sdk.effects.note.base import AppointmentABC
+from canvas_sdk.effects.note.note import APPOINTMENT_TRANSITION_MATRIX
 from canvas_sdk.v1.data import Appointment as AppointmentDataModel
 from canvas_sdk.v1.data import AppointmentLabel, NoteType, Patient
-from canvas_sdk.v1.data.note import NoteTypeCategories
+from canvas_sdk.v1.data.note import NoteStates, NoteTypeCategories
+
+# A reschedule books the note again, so it is allowed from the appointment note states
+# whose transitions lead to Scheduling or Booked. Rescheduling from any other state would
+# bring the visit back.
+RESCHEDULABLE_NOTE_STATES = frozenset(
+    state
+    for state, targets in APPOINTMENT_TRANSITION_MATRIX.items()
+    if NoteStates.SCHEDULING in targets or NoteStates.BOOKED in targets
+)
+
+
+def _in_words(labels: list[str]) -> str:
+    """Join labels as a sentence names them: "a", "a or b", "a, b or c"."""
+    return labels[0] if len(labels) == 1 else f"{', '.join(labels[:-1])} or {labels[-1]}"
+
+
+# The reschedulable states as the refusal names them, in alphabetical order.
+RESCHEDULABLE_STATES_IN_WORDS = _in_words(
+    sorted(NoteStates(state).label.lower() for state in RESCHEDULABLE_NOTE_STATES)
+)
 
 
 class ScheduleEvent(AppointmentABC):
@@ -192,7 +213,7 @@ class Appointment(AppointmentABC):
             errors.append(
                 self._create_error_detail(
                     "value",
-                    "Patient with ID {self.patient_id} does not exist.",
+                    f"Patient with ID {self.patient_id} does not exist.",
                     self.patient_id,
                 )
             )
@@ -230,22 +251,86 @@ class Appointment(AppointmentABC):
                     )
                 )
 
-        # Checking in converts the note to an encounter note type. Rescheduling
-        # recreates the appointment and books its note again, so it only applies
-        # while the note is still an appointment note.
-        if method == "reschedule" and self.instance_id:
-            note_category = (
-                AppointmentDataModel.objects.filter(id=self.instance_id)
-                .values_list("note__note_type_version__category", flat=True)
-                .first()
+        # Rescheduling recreates the appointment and books its note again, so it needs a
+        # note that is still an appointment note (checking in converts it to an encounter
+        # note type) in a reschedulable state. A missing appointment has its own "does not
+        # exist" error, so only an appointment that was found is checked here.
+        # Each column is None when the appointment has no note, and the state is None when
+        # the note has no state, since both joins cross a nullable relation.
+        appointment_note: tuple[int | None, str | None, str | None] | None = (
+            AppointmentDataModel.objects.filter(id=self.instance_id)
+            .values_list(
+                "note",
+                "note__note_type_version__category",
+                "note__current_state__state",
             )
-            if note_category and note_category != NoteTypeCategories.APPOINTMENT:
+            .first()
+            if method == "reschedule" and self.instance_id
+            else None
+        )
+        if appointment_note:
+            note_id, note_category, note_state = appointment_note
+            if note_id is None:
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        f"Appointment with ID {self.instance_id} cannot be rescheduled because "
+                        "it does not have a note.",
+                        self.instance_id,
+                    )
+                )
+            elif note_category != NoteTypeCategories.APPOINTMENT:
                 errors.append(
                     self._create_error_detail(
                         "value",
                         f"Appointment with ID {self.instance_id} cannot be rescheduled because "
                         "its note is no longer an appointment note (for example, the patient "
                         "has been checked in).",
+                        self.instance_id,
+                    )
+                )
+            # A reschedule replaces the appointment with a new one on the same note, and
+            # the note's current appointment is the one with the highest dbid. Rescheduling
+            # a replaced appointment would add another appointment beside the current one,
+            # which is what a repeated reschedule of the same appointment does.
+            elif (
+                current_appointment_id := AppointmentDataModel.objects.filter(note=note_id)
+                .order_by("-dbid")
+                .values_list("id", flat=True)
+                .first()
+            ) != UUID(str(self.instance_id)):
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        f"Appointment with ID {self.instance_id} cannot be rescheduled because "
+                        "it has already been rescheduled; reschedule the note's current "
+                        f"appointment {current_appointment_id} instead.",
+                        self.instance_id,
+                    )
+                )
+            elif note_state is None:
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        f"Appointment with ID {self.instance_id} cannot be rescheduled because "
+                        "its note has no state.",
+                        self.instance_id,
+                    )
+                )
+            elif note_state not in RESCHEDULABLE_NOTE_STATES:
+                # Canvas can carry a state this SDK version does not know yet; name it by
+                # its code rather than failing to build the error.
+                state_label = (
+                    NoteStates(note_state).label.lower()
+                    if note_state in NoteStates.values
+                    else note_state
+                )
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        f"Appointment with ID {self.instance_id} cannot be rescheduled because "
+                        f"its note is {state_label}; only {RESCHEDULABLE_STATES_IN_WORDS} "
+                        "appointments can be rescheduled.",
                         self.instance_id,
                     )
                 )

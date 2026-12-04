@@ -62,7 +62,7 @@ from canvas_sdk.v1.data import (
     Condition,
     Observation,
 )
-from canvas_sdk.v1.data.note import CurrentNoteStateEvent, NoteStates
+from canvas_sdk.v1.data.note import CurrentNoteStateEvent, NoteStates, NoteTypeCategories
 
 EXPECTED_TOOLS = (
     "find_medications",
@@ -1363,7 +1363,11 @@ def _write_tool_arguments(patient: Any) -> dict[str, dict[str, Any]]:
     location = PracticeLocationFactory.create()
     questionnaire = QuestionnaireFactory.create()
     visit = NoteTypeFactory.create(category="encounter", is_scheduleable=True, is_active=True)
-    note = NoteFactory.create(patient=patient)
+    note = NoteFactory.create(
+        patient=patient,
+        note_type_version=NoteTypeFactory.create(category=NoteTypeCategories.APPOINTMENT),
+    )
+    CurrentNoteStateEvent.objects.create(note=note, state=NoteStates.BOOKED)
     booked = Appointment.objects.create(
         patient=patient,
         note=note,
