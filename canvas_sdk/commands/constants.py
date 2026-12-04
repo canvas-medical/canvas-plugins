@@ -66,7 +66,7 @@ class ServiceProvider(Model):
 
 
 _PARTIAL_DATE = re.compile(r"\d{4}|\d{1,2}/\d{4}")
-_DATE = TypeAdapter(date)
+_DATE: TypeAdapter[date] = TypeAdapter(date)
 
 
 def _approximate_date(value: Any) -> date | str:
