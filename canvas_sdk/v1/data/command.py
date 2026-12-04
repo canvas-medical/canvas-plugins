@@ -41,6 +41,10 @@ class Command(TimestampedModel, IdentifiableModel):
     def anchor_object(self) -> models.Model | None:
         """
         Use the anchor_object_type and anchor_object_dbid to get the anchor object for the command.
+
+        A Change Diagnosis (updateDiagnosis) committed to a condition already on the chart is
+        anchored to a deleted placeholder, so this raises DoesNotExist for it; read
+        `assessed_condition` and `assessment` instead.
         """
         # TODO: Is the anchor object type enough here, or do we need a mapping? The home-app model
         #  names might not exactly match the plugins model names.

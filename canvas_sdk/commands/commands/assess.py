@@ -12,8 +12,12 @@ from canvas_sdk.v1.data import Condition
 CONDITION_VALIDATED_METHODS = frozenset({"originate", "edit"})
 
 
-def category_domain_errors(command: _BaseCommand, method: Any) -> list[InitErrorDetails]:
-    """Refuse a domain sent for an encounter diagnosis, as the command card does."""
+def category_domain_errors(command: _BaseCommand, method: str) -> list[InitErrorDetails]:
+    """Refuse a domain sent for an encounter diagnosis, as the command card does.
+
+    This sees the fields set on the same command object. A domain sent on its own to a command
+    whose stored box is off passes here, and the commit refuses it, leaving the command staged.
+    """
     domain = getattr(command, "category_domain", None)
     box_off = getattr(command, "show_in_problem_list", None) is False
     if method not in CONDITION_VALIDATED_METHODS or not (domain and box_off):
@@ -34,8 +38,10 @@ class AssessCommand(_BaseCommand):
     status, and a new condition defaults to the problem list.
 
     `category_domain` records the domain (SDOH, functional, disability or cognitive status) a
-    problem list item belongs to. Leaving it out keeps the command's domain; it cannot be sent
-    with `show_in_problem_list=False`, since an encounter diagnosis has no domain.
+    problem list item belongs to. Leaving it out, or sending None, keeps the command's domain, so
+    a plugin can set a domain but not clear one. It cannot be sent with
+    `show_in_problem_list=False`, since an encounter diagnosis has no domain; the commit also
+    refuses a domain left stored with the box off.
     """
 
     class Meta:
