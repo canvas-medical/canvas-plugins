@@ -727,7 +727,7 @@ def test_compute_with_unsupported_list_event_returns_empty() -> None:
         def t(self, arguments: dict) -> MCPCallToolResponse:
             return MCPCallToolResponse(content=[TextContent(text="ok")])
 
-        def _list_tools(self) -> Effect:  # noqa: D401
+        def _list_tools(self) -> Effect:
             raise RuntimeError("forced failure")
 
     handler = _BrokenListMCP(event=_make_event(EventType.MCP_LIST_TOOLS, actor="42", headers={}))
