@@ -74,7 +74,7 @@ class GetEventTypePluginsResponse(_message.Message):
     event_types: _containers.RepeatedCompositeFieldContainer[EventTypePlugins]
     registry_version: str
     ready: bool
-    def __init__(self, event_types: _Optional[_Iterable[_Union[EventTypePlugins, _Mapping]]] = ..., registry_version: _Optional[str] = ..., ready: bool = ...) -> None: ...
+    def __init__(self, event_types: _Optional[_Iterable[_Union[EventTypePlugins, _Mapping]]] = ..., registry_version: _Optional[str] = ..., ready: _Optional[bool] = ...) -> None: ...
 
 class RunAgentRequest(_message.Message):
     __slots__ = ("agent_id", "scope_key", "run_id", "trigger_payload", "plugin_name", "handler_name", "requester", "subject", "capabilities", "stream_progress")
