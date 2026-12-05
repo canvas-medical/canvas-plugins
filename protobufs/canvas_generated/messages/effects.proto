@@ -578,6 +578,11 @@ enum EffectType {
   // Usage Effects
   RECORD_USAGE = 9200;
 
+  // Patient Communication Effects
+  SEND_PATIENT_TEXT = 9400;
+  SEND_PATIENT_EMAIL = 9401;
+  SEND_PATIENT_NOTIFICATION = 9402;
+
 
 }
 

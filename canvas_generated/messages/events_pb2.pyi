@@ -2643,7 +2643,7 @@ class AgentToolCall(_message.Message):
     ok: bool
     error_type: str
     duration_ms: int
-    def __init__(self, name: _Optional[str] = ..., ok: bool = ..., error_type: _Optional[str] = ..., duration_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., ok: _Optional[bool] = ..., error_type: _Optional[str] = ..., duration_ms: _Optional[int] = ...) -> None: ...
 
 class AgentRunSummary(_message.Message):
     __slots__ = ("model_calls", "stop_reason", "effects_returned", "effects_dropped", "tool_calls")
@@ -2673,7 +2673,7 @@ class AgentRunProgress(_message.Message):
     label: str
     ok: bool
     text: str
-    def __init__(self, kind: _Optional[str] = ..., phase: _Optional[str] = ..., elapsed_ms: _Optional[int] = ..., label: _Optional[str] = ..., ok: bool = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, kind: _Optional[str] = ..., phase: _Optional[str] = ..., elapsed_ms: _Optional[int] = ..., label: _Optional[str] = ..., ok: _Optional[bool] = ..., text: _Optional[str] = ...) -> None: ...
 
 class EventResponse(_message.Message):
     __slots__ = ("success", "effects", "error_kind", "agent_run", "progress")
@@ -2687,4 +2687,4 @@ class EventResponse(_message.Message):
     error_kind: str
     agent_run: AgentRunSummary
     progress: AgentRunProgress
-    def __init__(self, success: bool = ..., effects: _Optional[_Iterable[_Union[_effects_pb2.Effect, _Mapping]]] = ..., error_kind: _Optional[str] = ..., agent_run: _Optional[_Union[AgentRunSummary, _Mapping]] = ..., progress: _Optional[_Union[AgentRunProgress, _Mapping]] = ...) -> None: ...
+    def __init__(self, success: _Optional[bool] = ..., effects: _Optional[_Iterable[_Union[_effects_pb2.Effect, _Mapping]]] = ..., error_kind: _Optional[str] = ..., agent_run: _Optional[_Union[AgentRunSummary, _Mapping]] = ..., progress: _Optional[_Union[AgentRunProgress, _Mapping]] = ...) -> None: ...

@@ -4,14 +4,16 @@ requires = ["hatchling"]
 
 [dependency-groups]
 dev = [
-  "grpcio-tools>=1.78.0,<2",
+  # The generated *_grpc.py files require a grpcio at least as new as the grpcio-tools
+  # that generated them, so this floor and grpcio's move together.
+  "grpcio-tools>=1.85.4,<2",
   "httpretty>=1.1.4",
   "mypy>=1.17.0,<2",
   "pre-commit>=4.3.0,<5",
   "psutil>=7.0.0",
   "pytest-cov",
   "pytest-django>=4.11,<5",
-  "pytest-freezegun>=0.4.2",
+  "pytest-freezer>=0.4.9",
   "pytest-mock",
   "pytest>=9.0.3,<10",
   "python-semantic-release",
@@ -37,16 +39,22 @@ dependencies = [
   "env-tools>=2.4.0,<3",
   "factory-boy>=3.3.3",
   "frozendict>=2.4.6",
-  "grpcio>=1.78.0,<2",
+  # At least the grpcio-tools version in the dev group, which canvas_generated/ requires.
+  "grpcio>=1.85.4,<2",
   "ipython>=8.21.0,<9",
   "jsonschema>=4.21.1,<5",
   "nh3>=0.3.0,<0.4",
   "packaging>=24.2",
   "pathspec>=0.12.1",
-  "protobuf>=6,<7",
+  # At least the protobuf version canvas_generated/ was generated with.
+  "protobuf>=7.35.1,<8",
   "psutil>=7.2.2,<8",
   "psycopg[binary,pool]>=3.3.3,<4",
+  # 3.3.6 is the first psycopg-binary with Python 3.15 wheels.
+  "psycopg[binary,pool]>=3.3.6,<4; python_version >= '3.15'",
   "pydantic>=2.12.5,<3",
+  # 2.14 is the first pydantic whose pydantic-core ships Python 3.15 wheels.
+  "pydantic>=2.14.0,<3; python_version >= '3.15'",
   "pyjwt>=2.15.0,<3",
   "python-dotenv>=1.0.1,<2",
   "python-logstash-async>=4.0.2",
@@ -55,7 +63,9 @@ dependencies = [
   "requests",
   "restrictedpython>=8.5,<9",
   "sentry-sdk>=2.33.2",
-  "snowflake-connector-python>=4.7.2,<5",
+  # 4.8.1 is the first 4.x that imports on a Python built against OpenSSL 4. 4.x ships no
+  # Python 3.15 wheels, so 3.15 builds it from source (needs a C++ compiler).
+  "snowflake-connector-python>=4.8.1,<5",
   "statsd>=4.0.1,<5",
   "stripe>=14.1.0",
   # typer 0.26 bundles its own click and only catches that copy's ClickException, so the
@@ -68,8 +78,8 @@ description = "SDK to customize event-driven actions in your Canvas instance"
 license = "MIT"
 name = "canvas"
 readme = "README.md"
-requires-python = ">=3.11,<3.15"
-version = "1.29.0"
+requires-python = ">=3.11,<3.16"
+version = "1.31.1"
 
 [project.optional-dependencies]
 test-utils = ["pytest-canvas>=0.2.0"]
@@ -171,8 +181,7 @@ init_typed = true
 addopts = "--durations=5 --durations-min=0.25 --pdbcls=IPython.terminal.debugger:TerminalPdb"
 filterwarnings = [
   'ignore:No directory at.*static.*:UserWarning:whitenoise.base',
-  'ignore:SelectableGroups dict interface is deprecated. .*:DeprecationWarning',
-  'ignore:distutils Version classes are deprecated:DeprecationWarning:pytest_freezegun'
+  'ignore:SelectableGroups dict interface is deprecated. .*:DeprecationWarning'
 ]
 markers = ['integtest: mark a test as being an integration test with external dependencies']
 norecursedirs = [

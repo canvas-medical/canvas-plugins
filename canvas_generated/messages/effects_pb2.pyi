@@ -456,6 +456,9 @@ class EffectType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     UPDATE_SERVICE_PROVIDER: _ClassVar[EffectType]
     DEACTIVATE_SERVICE_PROVIDER: _ClassVar[EffectType]
     RECORD_USAGE: _ClassVar[EffectType]
+    SEND_PATIENT_TEXT: _ClassVar[EffectType]
+    SEND_PATIENT_EMAIL: _ClassVar[EffectType]
+    SEND_PATIENT_NOTIFICATION: _ClassVar[EffectType]
 UNKNOWN_EFFECT: EffectType
 LOG: EffectType
 ADD_PLAN_COMMAND: EffectType
@@ -905,6 +908,9 @@ CREATE_SERVICE_PROVIDER: EffectType
 UPDATE_SERVICE_PROVIDER: EffectType
 DEACTIVATE_SERVICE_PROVIDER: EffectType
 RECORD_USAGE: EffectType
+SEND_PATIENT_TEXT: EffectType
+SEND_PATIENT_EMAIL: EffectType
+SEND_PATIENT_NOTIFICATION: EffectType
 
 class Effect(_message.Message):
     __slots__ = ("type", "payload", "plugin_name", "classname", "handler_name", "actor", "source")

@@ -6,7 +6,7 @@ import warnings
 from canvas_generated.messages import events_pb2 as canvas__generated_dot_messages_dot_events__pb2
 from canvas_generated.messages import plugins_pb2 as canvas__generated_dot_messages_dot_plugins__pb2
 
-GRPC_GENERATED_VERSION = '1.78.0'
+GRPC_GENERATED_VERSION = '1.85.4'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -26,7 +26,7 @@ if _version_not_supported:
     )
 
 
-class PluginRunnerStub(object):
+class PluginRunnerStub:
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -72,7 +72,7 @@ class PluginRunnerStub(object):
                 _registered_method=True)
 
 
-class PluginRunnerServicer(object):
+class PluginRunnerServicer:
     """Missing associated documentation comment in .proto file."""
 
     def HandleEvent(self, request, context):
@@ -165,7 +165,7 @@ def add_PluginRunnerServicer_to_server(servicer, server):
 
 
  # This class is part of an EXPERIMENTAL API.
-class PluginRunner(object):
+class PluginRunner:
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod

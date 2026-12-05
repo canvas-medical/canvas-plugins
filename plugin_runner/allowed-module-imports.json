@@ -690,6 +690,16 @@
     "FormField",
     "InputType"
   ],
+  "canvas_sdk.effects.communications": [
+    "SendPatientEmail",
+    "SendPatientNotification",
+    "SendPatientText"
+  ],
+  "canvas_sdk.effects.communications.patient_messages": [
+    "SendPatientEmail",
+    "SendPatientNotification",
+    "SendPatientText"
+  ],
   "canvas_sdk.effects.compound_medications": [
     "CompoundMedication"
   ],
