@@ -1607,9 +1607,13 @@ message Event {
   string target_type = 4;
   string actor = 5;
   string source = 6;
-  // plugin names; when set, only these plugins' handlers receive the event.
-  // Kept out of context so handlers never see who else was sent the event.
-  repeated string recipient_plugins = 7;
+  // when set, only the named plugins' handlers receive the event, and set with no
+  // names, none do. Kept out of context so handlers never see who else was sent it.
+  EventRecipients recipients = 7;
+}
+
+message EventRecipients {
+  repeated string plugin_names = 1;
 }
 
 // One tool call an agent's tool loop dispatched. Arguments and results are

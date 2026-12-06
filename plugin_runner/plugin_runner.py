@@ -530,8 +530,8 @@ class PluginRunner(PluginRunnerServicer):
             event_type = event.type
             event_name = event.name
             relevant_plugins = EVENT_HANDLER_MAP[event_name]
-            if request.recipient_plugins:
-                recipients = set(request.recipient_plugins)
+            if request.HasField("recipients"):
+                recipients = set(request.recipients.plugin_names)
                 relevant_plugins = [p for p in relevant_plugins if p.split(":")[0] in recipients]
             relevant_plugin_handlers = []
 

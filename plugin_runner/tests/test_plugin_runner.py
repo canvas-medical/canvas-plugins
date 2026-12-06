@@ -19,6 +19,7 @@ import pytest
 import plugin_runner.plugin_runner as plugin_runner_module
 import settings
 from canvas_generated.messages.effects_pb2 import Effect, EffectType
+from canvas_generated.messages.events_pb2 import EventRecipients
 from canvas_generated.messages.plugins_pb2 import (
     GetEventTypePluginsRequest,
     GetRegisteredEventTypesRequest,
@@ -856,7 +857,9 @@ def test_handle_event_skips_plugins_outside_its_recipients(
     db: None,
 ) -> None:
     """An event naming recipient plugins reaches no handler of a plugin it does not name."""
-    event = EventRequest(type=EventType.UNKNOWN, recipient_plugins=["another_plugin"])
+    event = EventRequest(
+        type=EventType.UNKNOWN, recipients=EventRecipients(plugin_names=["another_plugin"])
+    )
 
     result = list(plugin_runner.HandleEvent(event, None))
 
@@ -874,12 +877,28 @@ def test_handle_event_reaches_its_recipient_plugins(
 ) -> None:
     """An event naming recipient plugins reaches the handlers of the plugins it names."""
     event = EventRequest(
-        type=EventType.UNKNOWN, recipient_plugins=["another_plugin", "example_plugin"]
+        type=EventType.UNKNOWN,
+        recipients=EventRecipients(plugin_names=["another_plugin", "example_plugin"]),
     )
 
     result = list(plugin_runner.HandleEvent(event, None))
 
     assert [effect.payload for effect in result[0].effects] == ["Hello, world!"]
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_with_an_empty_audience_reaches_no_handler(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event whose recipients name no plugins reaches no handler."""
+    event = EventRequest(type=EventType.UNKNOWN, recipients=EventRecipients())
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert [effect.payload for effect in result[0].effects] == []
 
 
 @pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
