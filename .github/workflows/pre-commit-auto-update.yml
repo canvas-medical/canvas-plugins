@@ -11,11 +11,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Install pre-commit
-        run: pip install pre-commit
+      - name: Install prek
+        run: pip install prek
 
-      - name: Run pre-commit autoupdate
-        run: pre-commit autoupdate
+      - name: Update hook revisions
+        run: prek update
 
       - name: Create Pull Request
         uses: peter-evans/create-pull-request@v7
