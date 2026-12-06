@@ -19,7 +19,9 @@ import pytest
 import plugin_runner.plugin_runner as plugin_runner_module
 import settings
 from canvas_generated.messages.effects_pb2 import Effect, EffectType
+from canvas_generated.messages.events_pb2 import EventRecipients
 from canvas_generated.messages.plugins_pb2 import (
+    GetEventTypePluginsRequest,
     GetRegisteredEventTypesRequest,
     ReloadPluginRequest,
     ReloadPluginsRequest,
@@ -845,6 +847,58 @@ def test_handle_plugin_event_returns_expected_result(
     assert len(result[0].effects) == 1
     assert result[0].effects[0].type == EffectType.LOG
     assert result[0].effects[0].payload == "Hello, world!"
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_skips_plugins_outside_its_recipients(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event naming recipient plugins reaches no handler of a plugin it does not name."""
+    event = EventRequest(
+        type=EventType.UNKNOWN, recipients=EventRecipients(plugin_names=["another_plugin"])
+    )
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert len(result) == 1
+    assert result[0].success is True
+    assert list(result[0].effects) == []
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_reaches_its_recipient_plugins(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event naming recipient plugins reaches the handlers of the plugins it names."""
+    event = EventRequest(
+        type=EventType.UNKNOWN,
+        recipients=EventRecipients(plugin_names=["another_plugin", "example_plugin"]),
+    )
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert [effect.payload for effect in result[0].effects] == ["Hello, world!"]
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_with_an_empty_audience_reaches_no_handler(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event whose recipients name no plugins reaches no handler."""
+    event = EventRequest(type=EventType.UNKNOWN, recipients=EventRecipients())
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert [effect.payload for effect in result[0].effects] == []
 
 
 @pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
@@ -1808,6 +1862,33 @@ def test_get_registered_event_types_returns_loaded_event_types(
     assert EventType.Name(EventType.UNKNOWN) in response.event_types
     assert response.ready is True
     assert response.registry_version == event_registry.snapshot().version
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_get_event_type_plugins_returns_plugin_names_per_event_type(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    event_registry: EventRegistry,
+    load_test_plugins: None,
+) -> None:
+    """GetEventTypePlugins names the plugins handling each event type, with a ready version."""
+    response = plugin_runner.GetEventTypePlugins(GetEventTypePluginsRequest(), None)
+
+    assert {entry.event_type: list(entry.plugin_names) for entry in response.event_types} == {
+        EventType.Name(EventType.UNKNOWN): ["example_plugin"]
+    }
+    assert response.ready is True
+    assert response.registry_version == event_registry.snapshot().version
+
+
+def test_get_event_type_plugins_not_ready_before_first_load(
+    plugin_runner: PluginRunner, event_registry: EventRegistry
+) -> None:
+    """Before the first route build the runner reports not-ready and names no plugins."""
+    response = plugin_runner.GetEventTypePlugins(GetEventTypePluginsRequest(), None)
+
+    assert response.ready is False
+    assert list(response.event_types) == []
 
 
 def test_get_registered_event_types_not_ready_before_first_load(

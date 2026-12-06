@@ -2616,20 +2616,28 @@ PORTAL_INVITATION_CLAIMED: EventType
 PORTAL_INVITATION_REJECTED: EventType
 
 class Event(_message.Message):
-    __slots__ = ("type", "target", "context", "target_type", "actor", "source")
+    __slots__ = ("type", "target", "context", "target_type", "actor", "source", "recipients")
     TYPE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     TARGET_TYPE_FIELD_NUMBER: _ClassVar[int]
     ACTOR_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
+    RECIPIENTS_FIELD_NUMBER: _ClassVar[int]
     type: EventType
     target: str
     context: str
     target_type: str
     actor: str
     source: str
-    def __init__(self, type: _Optional[_Union[EventType, str]] = ..., target: _Optional[str] = ..., context: _Optional[str] = ..., target_type: _Optional[str] = ..., actor: _Optional[str] = ..., source: _Optional[str] = ...) -> None: ...
+    recipients: EventRecipients
+    def __init__(self, type: _Optional[_Union[EventType, str]] = ..., target: _Optional[str] = ..., context: _Optional[str] = ..., target_type: _Optional[str] = ..., actor: _Optional[str] = ..., source: _Optional[str] = ..., recipients: _Optional[_Union[EventRecipients, _Mapping]] = ...) -> None: ...
+
+class EventRecipients(_message.Message):
+    __slots__ = ("plugin_names",)
+    PLUGIN_NAMES_FIELD_NUMBER: _ClassVar[int]
+    plugin_names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, plugin_names: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class AgentToolCall(_message.Message):
     __slots__ = ("name", "ok", "error_type", "duration_ms")
