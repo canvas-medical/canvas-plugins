@@ -65,7 +65,7 @@ def main(argv: Sequence[str]) -> int:
     linux.die_with_parent()
     linux.mount_proc()
     linux.drop_capabilities()
-    # After `mount_proc`, since the files in /proc change owner once the process is undumpable.
+    # Before the runner starts, so it never has a moment to trace this process or take its sockets.
     linux.make_undumpable()
     return asyncio.run(_run(state_path, config, proxy, forwards, grpc, command))
 
@@ -153,7 +153,10 @@ def _grpc_listener(path: str) -> socket.socket:
     socket_path = Path(path)
     if socket_path.exists() and stat.S_ISSOCK(socket_path.stat().st_mode):
         socket_path.unlink()
-    listener = relay.unix_listener(socket_path, socket.SOCK_STREAM)
+    try:
+        listener = relay.unix_listener(socket_path, socket.SOCK_STREAM)
+    except OSError as error:
+        raise type(error)(error.errno, f"bind the gRPC socket {path}: {error.strerror}") from error
     # home-app's processes run as other users, like any local caller of the TCP port.
     os.chmod(socket_path, 0o666)
     return listener

@@ -4,6 +4,7 @@ import ctypes
 import gc
 import os
 import platform
+import re
 import shutil
 import signal
 import socket
@@ -982,10 +983,18 @@ def test_confine_refuses_to_replace_a_file_that_is_not_a_socket(socket_dir: Path
     path = socket_dir / "grpc.sock"
     path.write_text("not a socket")
 
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match=re.escape(str(path))):
         confine._grpc_listener(str(path))
 
     assert path.read_text() == "not a socket"
+
+
+def test_confine_names_the_grpc_socket_it_cannot_bind(socket_dir: Path) -> None:
+    """An operator reading the launcher's error learns which path to fix."""
+    path = socket_dir / "missing" / "grpc.sock"
+
+    with pytest.raises(FileNotFoundError, match=re.escape(str(path))):
+        confine._grpc_listener(str(path))
 
 
 @linux_only
@@ -1012,10 +1021,18 @@ def test_unix_sockets_are_refused_while_tcp_and_stream_pairs_work() -> None:
             failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
             # Linux makes a raw Unix socket a datagram one, so a raw pair can be re-pointed.
             failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_RAW))
-            if sys.platform == "linux":  # the flags exist only there
+            if sys.platform == "linux":  # the flags and families exist only there
                 flagged = socket.SOCK_DGRAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC
                 failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, flagged))
-            for pair in (socket.socket(socket.AF_INET), *socket.socketpair()):
+                # vsock reaches the host outside every network namespace.
+                failures += not refused(lambda: socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM))
+                # getaddrinfo reads interfaces over netlink, which is per namespace.
+                socket.socket(socket.AF_NETLINK, socket.SOCK_RAW).close()
+            for pair in (
+                socket.socket(socket.AF_INET),
+                socket.socket(socket.AF_INET6),
+                *socket.socketpair(),
+            ):
                 pair.close()
         except BaseException:
             failures = 255
@@ -1047,12 +1064,18 @@ ALLOW = 0x7FFF0000
 EPERM = 0x00050001
 X32_SYSCALL_BIT = 0x40000000
 AF_INET, AF_UNIX, SOCK_STREAM, SOCK_SEQPACKET = 2, 1, 1, 5
+AF_INET6, AF_NETLINK, AF_PACKET, AF_VSOCK = 10, 16, 17, 40
 
 FILTER_CASES: dict[str, list[tuple[str, int, int, tuple[int, ...], int]]] = {
     # (case, architecture, syscall number, arguments, verdict)
     "x86_64": [
         ("read", 0xC000003E, 0, (), ALLOW),
         ("inet socket", 0xC000003E, 41, (AF_INET, SOCK_STREAM), ALLOW),
+        ("inet6 socket", 0xC000003E, 41, (AF_INET6, SOCK_STREAM), ALLOW),
+        ("netlink socket", 0xC000003E, 41, (AF_NETLINK, SOCK_STREAM), ALLOW),
+        ("unix socket", 0xC000003E, 41, (AF_UNIX, SOCK_STREAM), EPERM),
+        ("vsock socket", 0xC000003E, 41, (AF_VSOCK, SOCK_STREAM), EPERM),
+        ("packet socket", 0xC000003E, 41, (AF_PACKET, SOCK_STREAM), EPERM),
         ("stream pair", 0xC000003E, 53, (AF_UNIX, SOCK_STREAM), ALLOW),
         ("seqpacket pair", 0xC000003E, 53, (AF_UNIX, SOCK_SEQPACKET), EPERM),
         ("io_uring_setup", 0xC000003E, 425, (), EPERM),
@@ -1064,6 +1087,11 @@ FILTER_CASES: dict[str, list[tuple[str, int, int, tuple[int, ...], int]]] = {
     "aarch64": [
         ("read", 0xC00000B7, 63, (), ALLOW),
         ("inet socket", 0xC00000B7, 198, (AF_INET, SOCK_STREAM), ALLOW),
+        ("inet6 socket", 0xC00000B7, 198, (AF_INET6, SOCK_STREAM), ALLOW),
+        ("netlink socket", 0xC00000B7, 198, (AF_NETLINK, SOCK_STREAM), ALLOW),
+        ("unix socket", 0xC00000B7, 198, (AF_UNIX, SOCK_STREAM), EPERM),
+        ("vsock socket", 0xC00000B7, 198, (AF_VSOCK, SOCK_STREAM), EPERM),
+        ("packet socket", 0xC00000B7, 198, (AF_PACKET, SOCK_STREAM), EPERM),
         ("stream pair", 0xC00000B7, 199, (AF_UNIX, SOCK_STREAM), ALLOW),
         ("seqpacket pair", 0xC00000B7, 199, (AF_UNIX, SOCK_SEQPACKET), EPERM),
         ("io_uring_setup", 0xC00000B7, 425, (), EPERM),

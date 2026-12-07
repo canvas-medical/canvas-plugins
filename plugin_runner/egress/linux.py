@@ -49,7 +49,9 @@ SECCOMP_DATA_ARCH = 4
 SECCOMP_DATA_ARG0 = 16
 SECCOMP_DATA_ARG1 = 24
 
-AF_UNIX = 1
+AF_INET = 2
+AF_INET6 = 10
+AF_NETLINK = 16
 SOCK_STREAM = 1
 SOCK_TYPE_MASK = 0xF
 
@@ -187,11 +189,13 @@ def forbid_unix_sockets() -> None:
     """Make this process and its children unable to create Unix sockets, with a seccomp filter.
 
     A Unix socket is a file, so it crosses network namespaces: with one, the runner could
-    connect or send to any socket outside. Without `socket(AF_UNIX)`, it can do neither.
-    A `socketpair` is allowed only as a stream pair, for Python's own use: datagram ends, and
-    raw ones, which Linux makes datagram, could be pointed at a path. `io_uring_setup` is refused because io_uring
-    performs socket calls outside the filter, as are other architectures' syscall numbers.
-    Every refusal fails with EPERM. Needs no-new-privileges, which `drop_capabilities` sets.
+    connect or send to any socket outside. `socket()` is allowed only for IPv4, IPv6, and
+    netlink, which the namespace scopes and getaddrinfo uses; every other family, Unix and
+    vsock among them, is refused. A `socketpair` is allowed only as a stream pair, for
+    Python's own use: datagram ends, and raw ones, which Linux makes datagram, could be
+    pointed at a path. `io_uring_setup` is refused because io_uring performs socket calls
+    outside the filter, as are other architectures' syscall numbers. Every refusal fails
+    with EPERM. Needs no-new-privileges, which `drop_capabilities` sets.
     """
     machine = platform.machine()
     if machine not in _MACHINES:
@@ -216,7 +220,9 @@ def forbid_unix_sockets() -> None:
     step(None, BPF_JEQ_K, numbers.socket, "socket", "next")
     step(None, BPF_JEQ_K, numbers.socketpair, "socketpair", "allow")
     step("socket", BPF_LD_W_ABS, SECCOMP_DATA_ARG0)
-    step(None, BPF_JEQ_K, AF_UNIX, "deny", "allow")
+    step(None, BPF_JEQ_K, AF_INET, "allow", "next")
+    step(None, BPF_JEQ_K, AF_INET6, "allow", "next")
+    step(None, BPF_JEQ_K, AF_NETLINK, "allow", "deny")
     step("socketpair", BPF_LD_W_ABS, SECCOMP_DATA_ARG1)
     step(None, BPF_AND_K, SOCK_TYPE_MASK)
     step(None, BPF_JEQ_K, SOCK_STREAM, "allow", "deny")
