@@ -22,6 +22,16 @@ _CHUNK = 64 * 1024
 _handlers: set[asyncio.Task[None]] = set()
 
 
+def unix_listener(path: Path, kind: socket.SocketKind) -> socket.socket:
+    """A non-blocking Unix socket of `kind` bound to `path`, listening when it is a stream."""
+    sock = socket.socket(socket.AF_UNIX, kind)
+    sock.bind(str(path))
+    if kind == socket.SOCK_STREAM:
+        sock.listen(128)
+    sock.setblocking(False)
+    return sock
+
+
 def to_tcp(host: str, port: int) -> Connect:
     """Connect to a TCP address."""
     return lambda: asyncio.open_connection(host, port)

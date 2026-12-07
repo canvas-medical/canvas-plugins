@@ -63,14 +63,14 @@ async def _supervise(
         await _wait_for_listener(port, tinyproxy)
 
         await relay.serve_stream(
-            _unix_listener(config.proxy_socket(state), socket.SOCK_STREAM),
+            relay.unix_listener(config.proxy_socket(state), socket.SOCK_STREAM),
             relay.to_tcp("127.0.0.1", port),
         )
         for index, forward in enumerate(config.forwards):
             path = config.forward_socket(state, index)
             if forward.protocol == "tcp":
                 await relay.serve_stream(
-                    _unix_listener(path, socket.SOCK_STREAM),
+                    relay.unix_listener(path, socket.SOCK_STREAM),
                     relay.to_tcp(forward.host, forward.port),
                 )
             else:
@@ -81,7 +81,7 @@ async def _supervise(
                 sender = socket.socket(family, kind)
                 sender.setblocking(False)
                 await relay.serve_datagrams(
-                    _unix_listener(path, socket.SOCK_DGRAM), sender, destination
+                    relay.unix_listener(path, socket.SOCK_DGRAM), sender, destination
                 )
 
         confined = [sys.executable, "-m", "plugin_runner.egress.confine", str(state), "--"]
@@ -116,12 +116,3 @@ async def _wait_for_listener(port: int, tinyproxy: asyncio.subprocess.Process) -
         if time.monotonic() > deadline:
             raise TimeoutError(f"tinyproxy did not listen on {port} in {TINYPROXY_START_SECONDS}s")
         await asyncio.sleep(0.05)
-
-
-def _unix_listener(path: Path, kind: socket.SocketKind) -> socket.socket:
-    sock = socket.socket(socket.AF_UNIX, kind)
-    sock.bind(str(path))
-    if kind == socket.SOCK_STREAM:
-        sock.listen(128)
-    sock.setblocking(False)
-    return sock

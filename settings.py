@@ -234,7 +234,8 @@ PLUGIN_DIRECTORY = os.getenv(
 # Container-local file the runner stamps with its event registry version; home-app
 # reads it to decide which events it can skip. Unset disables the stamp.
 PLUGIN_RUNNER_EVENT_REGISTRY_PATH = os.getenv("PLUGIN_RUNNER_EVENT_REGISTRY_PATH")
-# Unix socket the runner also serves gRPC on, for callers outside its network namespace.
+# Unix socket the runner also serves gRPC on, for callers outside its network namespace. When
+# confined, the launcher binds the socket and relays it to the runner's loopback port.
 PLUGIN_RUNNER_GRPC_SOCKET = os.getenv("PLUGIN_RUNNER_GRPC_SOCKET")
 # Hosts the runner may reach over HTTP, comma- or space-separated (`example.com`,
 # `*.example.com`). Set, it confines the runner's network to these plus its own

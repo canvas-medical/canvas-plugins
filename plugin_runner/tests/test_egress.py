@@ -84,6 +84,7 @@ def test_load_adds_the_runners_own_hosts_and_services(confined: None) -> None:
         Forward("cache.example.in", 25107, "tcp"),
         Forward("localhost", 8125, "udp"),
     )
+    assert egress.grpc_socket == "/run/plugin-runner/grpc.sock"
 
 
 @pytest.mark.parametrize(
@@ -374,7 +375,7 @@ def _can_confine() -> bool:
 
 PROBES = textwrap.dedent(
     """
-    import os, socket, sys, urllib.request
+    import ctypes, os, socket, sys, urllib.request
 
     def attempt(name, action):
         try:
@@ -418,6 +419,42 @@ PROBES = textwrap.dedent(
         with open(os.path.join(proxy_files, "allowlist"), "a") as allowlist:
             allowlist.write("www.google.com\\n")
 
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    def unix_stream():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.connect(sys.argv[4])
+            sock.sendall(b"stream")
+
+    def unix_datagram():
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.sendto(b"datagram", sys.argv[5])
+
+    def ptrace_pid1():
+        if libc.ptrace(16, 1, 0, 0) == 0:
+            # The attach stops PID 1; wait for the stop, or the detach leaves it stopped.
+            os.waitpid(1, 0x40000000)
+            libc.ptrace(17, 1, 0, 0)
+            return
+        raise OSError(ctypes.get_errno(), "ptrace")
+
+    def write_pid1_memory():
+        open("/proc/1/mem", "r+b").close()
+
+    def take_pid1_sockets():
+        pidfd = libc.syscall(434, 1, 0)
+        if pidfd < 0:
+            raise OSError(ctypes.get_errno(), "pidfd_open")
+        for descriptor in range(3, 64):
+            if libc.syscall(438, pidfd, descriptor, 0) >= 0:
+                return
+        raise PermissionError("no descriptor taken")
+
+    attempt("unix stream outside", unix_stream)
+    attempt("unix datagram outside", unix_datagram)
+    attempt("ptrace PID 1", ptrace_pid1)
+    attempt("write PID 1 memory", write_pid1_memory)
+    attempt("take PID 1 sockets", take_pid1_sockets)
     attempt("tunnel to 443", lambda: tunnel(443))
     attempt("tunnel to 80", lambda: tunnel(80))
     attempt("see tinyproxy", find_tinyproxy)
@@ -433,6 +470,22 @@ PROBES = textwrap.dedent(
     attempt("forward", forward)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as metrics:
         metrics.sendto(b"metric:1|c", ("localhost", int(sys.argv[3])))
+
+    # home-app's connection arrives through the relay of the gRPC socket, as the runner's own.
+    with socket.socket() as grpc_server:
+        grpc_server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        grpc_server.bind(("127.0.0.1", 50051))
+        grpc_server.listen()
+        grpc_server.settimeout(30)
+        try:
+            connection, _ = grpc_server.accept()
+        except TimeoutError:
+            received = b"no connection"
+        else:
+            with connection:
+                received = connection.recv(16)
+                connection.sendall(b"runner")
+    print(f"grpc: {received!r}")
     """
 )
 
@@ -464,6 +517,9 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
     metrics.bind(("127.0.0.1", 0))
     metrics.settimeout(30)
     forward_port, metrics_port = forward.getsockname()[1], metrics.getsockname()[1]
+    stream_path, datagram_path = socket_dir / "outside-stream.sock", socket_dir / "outside.sock"
+    outside_stream = relay.unix_listener(stream_path, socket.SOCK_STREAM)
+    outside_datagram = relay.unix_listener(datagram_path, socket.SOCK_DGRAM)
 
     env = {
         **os.environ,
@@ -472,7 +528,36 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
         "REDIS_ENDPOINT": f"redis://{hostname}:{forward_port}",
         "STATSD_PORT": str(metrics_port),
     }
-    command = [sys.executable, "-c", PROBES, hostname, str(forward_port), str(metrics_port)]
+    command = [
+        sys.executable,
+        "-c",
+        PROBES,
+        hostname,
+        str(forward_port),
+        str(metrics_port),
+        str(stream_path),
+        str(datagram_path),
+    ]
+
+    # Plays home-app: connects to the gRPC socket until the runner answers.
+    answers: list[bytes] = []
+
+    def call_grpc() -> None:
+        deadline = time.monotonic() + 60
+        while not answers and time.monotonic() < deadline:
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                    client.settimeout(5)
+                    client.connect(str(socket_dir / "grpc.sock"))
+                    client.sendall(b"home-app")
+                    if reply := client.recv(16):
+                        answers.append(reply)
+            except OSError:
+                pass
+            time.sleep(0.1)
+
+    caller = threading.Thread(target=call_grpc)
+    caller.start()
     result = subprocess.run(
         [sys.executable, "-m", "plugin_runner.egress", "--", *command],
         env=env,
@@ -481,9 +566,25 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
         timeout=120,
         check=False,
     )
+    caller.join(timeout=70)
     outcomes = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
 
     assert result.returncode == 0, result.stderr
+    # A Unix socket is a file that crosses network namespaces, so the runner gets none.
+    assert outcomes["unix stream outside"] == "blocked PermissionError"
+    assert outcomes["unix datagram outside"] == "blocked PermissionError"
+    outside_stream.settimeout(1)
+    outside_datagram.settimeout(1)
+    with pytest.raises(OSError):
+        outside_stream.accept()
+    with pytest.raises(OSError):
+        outside_datagram.recv(16)
+    # The runner shares its uid with the process that holds every relay, so PID 1 is untouchable.
+    assert outcomes["ptrace PID 1"].startswith("blocked")
+    assert outcomes["write PID 1 memory"].startswith("blocked")
+    assert outcomes["take PID 1 sockets"].startswith("blocked")
+    assert answers == [b"runner"]
+    assert outcomes["grpc"] == "b'home-app'"
     assert outcomes["tunnel to 443"] == "allowed"
     assert outcomes["tunnel to 80"].startswith("blocked")
     assert outcomes["see tinyproxy"].startswith("blocked")
@@ -558,7 +659,11 @@ def test_confine_hides_the_proxy_and_drops_capabilities_before_the_runner_starts
 
     The forked child becomes PID 1 of the new PID namespace; the parent only waits for it.
     """
-    egress = EgressConfig(allowlist=("example.com",), forwards=(Forward("localhost", 8125, "udp"),))
+    egress = EgressConfig(
+        allowlist=("example.com",),
+        forwards=(Forward("localhost", 8125, "udp"),),
+        grpc_socket=str(tmp_path / "grpc.sock"),
+    )
     egress.write(tmp_path / "config.json")
     steps: list[str] = []
 
@@ -576,10 +681,12 @@ def test_confine_hides_the_proxy_and_drops_capabilities_before_the_runner_starts
         "die_with_parent",
         "mount_proc",
         "drop_capabilities",
+        "make_undumpable",
     ]:
         monkeypatch.setattr(linux, name, step(name))
     monkeypatch.setattr(confine, "_map_hostnames", step("map_hostnames"))
     monkeypatch.setattr(confine, "_listener", step("listen", MagicMock()))
+    monkeypatch.setattr(confine, "_grpc_listener", step("listen grpc", MagicMock()))
     monkeypatch.setattr(os, "fork", step("fork", 0 if side == "child" else 4321))
     monkeypatch.setattr(process, "wait_for_fork", step("wait for 4321", 7))
 
@@ -592,9 +699,11 @@ def test_confine_hides_the_proxy_and_drops_capabilities_before_the_runner_starts
     status = confine.main([str(tmp_path), "--", "runner"])
 
     setup = ["enter_namespaces", "map_hostnames", "bring_up_loopback", "hide proxy"]
-    setup += ["listen", "listen", "fork"]
+    setup += ["listen", "listen", "listen grpc", "fork"]
     if side == "child":
-        inside = ["die_with_parent", "mount_proc", "drop_capabilities", "run the runner"]
+        # /proc is mounted first, since its files change owner once the process is undumpable.
+        inside = ["die_with_parent", "mount_proc", "drop_capabilities", "make_undumpable"]
+        inside += ["run the runner"]
         assert (status, steps) == (9, setup + inside)
     else:
         assert (status, steps) == (7, [*setup, "wait for 4321"])
@@ -645,17 +754,26 @@ def test_confined_relays_lead_to_the_supervisors_sockets(
     egress = EgressConfig(
         allowlist=("example.com",),
         forwards=(Forward("db.example.in", 5432, "tcp"), Forward("localhost", 8125, "udp")),
+        grpc_socket=str(socket_dir / "grpc.sock"),
     )
     monkeypatch.setenv("NO_PROXY", "*")
-    runs: list[tuple[list[str], dict[str, str]]] = []
+    monkeypatch.setenv("PLUGIN_RUNNER_GRPC_SOCKET", egress.grpc_socket)
+    runs: list[tuple[list[str], dict[str, str], Callable[[], None]]] = []
 
-    async def run_child(command: list[str], *, env: dict[str, str]) -> int:
-        runs.append((command, env))
+    async def run_child(
+        command: list[str], *, env: dict[str, str], preexec_fn: Callable[[], None]
+    ) -> int:
+        runs.append((command, env, preexec_fn))
         return 0
 
     monkeypatch.setattr(process, "run_child", run_child)
+    runner = socket.socket()
+    runner.bind(("127.0.0.1", 0))
+    runner.listen()
+    runner.settimeout(5)
+    monkeypatch.setattr(confine, "RUNNER_PORT", runner.getsockname()[1])
 
-    async def scenario() -> tuple[int, bytes]:
+    async def scenario() -> tuple[int, bytes, bytes]:
         loop = asyncio.get_running_loop()
         received: asyncio.Future[bytes] = loop.create_future()
 
@@ -672,18 +790,107 @@ def test_confined_relays_lead_to_the_supervisors_sockets(
             confine._listener(confine._socket_kind(forward), "127.0.0.1", 0)
             for forward in egress.forwards
         ]
-        status = await confine._run(socket_dir, egress, proxy, forwards, ["runner"])
+        grpc = relay.unix_listener(Path(egress.grpc_socket), socket.SOCK_STREAM)
+        status = await confine._run(socket_dir, egress, proxy, forwards, grpc, ["runner"])
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
             client.sendto(b"metric:1|c", forwards[1].getsockname())
-        return status, await asyncio.wait_for(received, 5)
 
-    assert asyncio.run(scenario()) == (0, b"metric:1|c")
-    [(command, env)] = runs
+        # home-app's connection to the gRPC socket arrives on the runner's loopback port.
+        _, grpc_writer = await asyncio.open_unix_connection(egress.grpc_socket)
+        grpc_writer.write(b"home-app")
+        await grpc_writer.drain()
+        arrived = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: runner.accept()[0].recv(16)
+        )
+        grpc_writer.close()
+        return status, await asyncio.wait_for(received, 5), arrived
+
+    assert asyncio.run(scenario()) == (0, b"metric:1|c", b"home-app")
+    [(command, env, preexec_fn)] = runs
     assert command == ["runner"]
     assert env["HTTPS_PROXY"] == env["http_proxy"] == confine.PROXY_URL
     assert "NO_PROXY" not in env
     assert env[config.CONFINED_VARIABLE] == "1"
+    # The runner cannot bind the socket, so it is not told where it is.
+    assert "PLUGIN_RUNNER_GRPC_SOCKET" not in env
+    assert preexec_fn is confine._confine_runner
+    runner.close()
+
+
+def test_confine_replaces_a_stale_grpc_socket_and_opens_it_to_every_user(
+    socket_dir: Path,
+) -> None:
+    """home-app's processes run as other users, and a crashed launcher leaves its socket behind."""
+    path = socket_dir / "grpc.sock"
+    stale = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    stale.bind(str(path))
+    stale.close()
+
+    listener = confine._grpc_listener(str(path))
+
+    assert listener.getsockname() == str(path)
+    assert path.stat().st_mode & 0o777 == 0o666
+    listener.close()
+
+
+def test_confine_refuses_to_replace_a_file_that_is_not_a_socket(socket_dir: Path) -> None:
+    """A misconfigured path is never deleted: the bind fails instead."""
+    path = socket_dir / "grpc.sock"
+    path.write_text("not a socket")
+
+    with pytest.raises(OSError):
+        confine._grpc_listener(str(path))
+
+    assert path.read_text() == "not a socket"
+
+
+@linux_only
+def test_unix_sockets_are_refused_while_tcp_and_stream_pairs_work() -> None:
+    """The runner cannot reach a Unix socket outside, and still has what asyncio needs."""
+    pid = os.fork()
+    if pid == 0:
+        failures = 0
+        try:
+            linux._call("prctl", linux.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, what="no_new_privs")
+            linux.forbid_unix_sockets()
+
+            def refused(action: Callable[[], object]) -> bool:
+                try:
+                    action()
+                except PermissionError:
+                    return True
+                except OSError:
+                    return False
+                return False
+
+            failures += not refused(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            failures += not refused(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
+            failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
+            for pair in (socket.socket(socket.AF_INET), *socket.socketpair()):
+                pair.close()
+        except BaseException:
+            failures = 255
+        finally:
+            os._exit(failures)
+
+    _, status = os.waitpid(pid, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+
+
+def test_forbid_unix_sockets_refuses_an_architecture_it_has_no_numbers_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unfiltered runner is the bypass, so an unknown machine fails before any filter is set."""
+    monkeypatch.setattr(platform, "machine", lambda: "riscv64")
+
+    def libc(name: str) -> Callable[..., int]:
+        raise AssertionError(f"{name} called")
+
+    monkeypatch.setattr(linux, "_function", libc)
+
+    with pytest.raises(RuntimeError, match="riscv64"):
+        linux.forbid_unix_sockets()
 
 
 def test_supervise_requires_tinyproxy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -691,7 +898,10 @@ def test_supervise_requires_tinyproxy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shutil, "which", lambda _: None)
 
     with pytest.raises(ImproperlyConfigured, match="tinyproxy is missing"):
-        supervisor.supervise(EgressConfig(allowlist=("example.com",), forwards=()), ["runner"])
+        supervisor.supervise(
+            EgressConfig(allowlist=("example.com",), forwards=(), grpc_socket="/grpc.sock"),
+            ["runner"],
+        )
 
 
 FAKE_TINYPROXY = textwrap.dedent(
@@ -720,6 +930,7 @@ def test_supervise_starts_the_proxy_and_relays_then_runs_the_confined_command(
     egress = EgressConfig(
         allowlist=("api.example.com", "example.com"),
         forwards=(Forward("db.example.in", 5432, "tcp"), Forward("localhost", 8125, "udp")),
+        grpc_socket="/run/plugin-runner/grpc.sock",
     )
     seen: dict[str, object] = {}
 
