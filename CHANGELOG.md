@@ -1,6 +1,40 @@
 # CHANGELOG
 
 
+## v1.33.0 (2026-12-07)
+
+### Continuous Integration
+
+- Install the built distribution with uv tool instead of pipx
+  ([#2069](https://github.com/canvas-medical/canvas-plugins/pull/2069),
+  [`be774e4`](https://github.com/canvas-medical/canvas-plugins/commit/be774e48cda17373bb66f8cf8dff0c8957b3f9f8))
+
+### Features
+
+- Let UpdateDiagnosisCommand send the Assess fields and read back what it assessed (KOALA-8903)
+  ([#2063](https://github.com/canvas-medical/canvas-plugins/pull/2063),
+  [`0e46ec2`](https://github.com/canvas-medical/canvas-plugins/commit/0e46ec298bca7eb09790de539f6c91bf46d999c1))
+
+
+## v1.32.0 (2026-12-07)
+
+### Features
+
+- Confine the plugin runner's network to an egress allowlist
+  ([#2028](https://github.com/canvas-medical/canvas-plugins/pull/2028),
+  [`9afff42`](https://github.com/canvas-medical/canvas-plugins/commit/9afff42ba3f579e30a8be0322cfc544c774ae82b))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+- Report which plugins handle each event type and deliver an event to named plugins
+  ([#2061](https://github.com/canvas-medical/canvas-plugins/pull/2061),
+  [`13cc294`](https://github.com/canvas-medical/canvas-plugins/commit/13cc2947dfe8d13e324bd38472b476a9e5f92d9b))
+
+- **data**: Expose plugin_name on Questionnaire (KOALA-7767)
+  ([#2062](https://github.com/canvas-medical/canvas-plugins/pull/2062),
+  [`242c0f1`](https://github.com/canvas-medical/canvas-plugins/commit/242c0f1f60a49e1c3f9fa4ebb642c5f619e36aa3))
+
+
 ## v1.31.1 (2026-12-04)
 
 ### Bug Fixes
