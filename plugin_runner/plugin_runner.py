@@ -92,6 +92,7 @@ from logger import log
 from logger.logger import plugin_context
 from plugin_runner.authentication import token_for_plugin
 from plugin_runner.ddl import generate_plugin_migrations
+from plugin_runner.egress import config as egress_config
 from plugin_runner.event_registry import EventRegistry
 from plugin_runner.exceptions import (
     NamespaceAccessError,
@@ -2193,6 +2194,7 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
             "plugin's GraphQL token; with ENV other than production a development key "
             "is used."
         )
+    egress_config.require_confinement()
 
     port = "50051"
 

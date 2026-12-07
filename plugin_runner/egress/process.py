@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 import signal
 from collections.abc import Mapping, Sequence
 
@@ -44,7 +45,25 @@ async def run_child(
         await child.wait()
         return 1
 
-    return 128 - child.returncode if child.returncode < 0 else child.returncode
+    return _exit_status(child.returncode)
+
+
+def wait_for_fork(pid: int) -> int:
+    """Wait for the forked child `pid`, pass it this process's signals, and return its status."""
+    for signum in FORWARDED_SIGNALS:
+        signal.signal(signum, lambda received, _frame: _kill(pid, received))
+    _, status = os.waitpid(pid, 0)
+    return _exit_status(os.waitstatus_to_exitcode(status))
+
+
+def _exit_status(returncode: int) -> int:
+    """A shell's exit status for a child's return code, which is negative for a signal."""
+    return 128 - returncode if returncode < 0 else returncode
+
+
+def _kill(pid: int, signum: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signum)
 
 
 def _send_signal(child: asyncio.subprocess.Process, signum: int) -> None:

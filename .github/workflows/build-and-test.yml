@@ -24,9 +24,19 @@ jobs:
           PYTHON_VERSION: ${{ matrix.version }}
       - uses: ./.github/actions/install-canvas
 
+      # The plugin runner's egress test confines a command with tinyproxy in user namespaces,
+      # which Ubuntu restricts to AppArmor-profiled programs unless this sysctl is off.
+      - name: Install tinyproxy and allow user namespaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends tinyproxy-bin
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+
       # Run Pytest unit tests via uv.
       - name: Run Pytest unit tests
         env:
+          # The egress test fails instead of skipping when it cannot confine.
+          PLUGIN_RUNNER_EGRESS_TEST_REQUIRED: "1"
           CUSTOMER_IDENTIFIER: "ci-unit-tests"
           INTEGRATION_TEST_URL: "https://api-test-clinic.canvasmedical.com"
           INTEGRATION_TEST_CLIENT_ID: ${{ secrets.INTEGRATION_TEST_CLIENT_ID }}

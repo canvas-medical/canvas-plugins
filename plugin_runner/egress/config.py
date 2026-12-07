@@ -30,6 +30,9 @@ SDK_SERVICE_ENDPOINTS = {
 # Inside the namespace the HTTP proxy listens here.
 PROXY_PORT = 3128
 
+# Set in the confined runner's environment, so it can tell it was started confined.
+CONFINED_VARIABLE = "PLUGIN_RUNNER_EGRESS_CONFINED"
+
 
 @dataclass(frozen=True)
 class Forward:
@@ -51,6 +54,11 @@ class EgressConfig:
 
     allowlist: tuple[str, ...]
     forwards: tuple[Forward, ...]
+
+    @staticmethod
+    def proxy_directory(state: Path) -> Path:
+        """The directory of tinyproxy's configuration and filter, hidden from the runner."""
+        return state / "proxy"
 
     @staticmethod
     def proxy_socket(state: Path) -> Path:
@@ -106,6 +114,18 @@ def load() -> EgressConfig | None:
     )
 
 
+def require_confinement() -> None:
+    """Refuse to run the runner unconfined when its instance has an allowlist."""
+    if (
+        parse_allowlist(settings.PLUGIN_RUNNER_EGRESS_ALLOWLIST)
+        and os.getenv(CONFINED_VARIABLE) != "1"
+    ):
+        raise ImproperlyConfigured(
+            "PLUGIN_RUNNER_EGRESS_ALLOWLIST is set but the runner is not confined: start it "
+            "with python -m plugin_runner.egress -- COMMAND."
+        )
+
+
 def parse_allowlist(value: str) -> list[str]:
     """Split a comma- or space-separated allowlist, refusing entries that are not hostnames."""
     entries = [entry.lower() for entry in re.split(r"[\s,]+", value) if entry]
@@ -126,7 +146,7 @@ def runner_hosts() -> list[str]:
         )
 
     urls = [
-        f"https://s3-{settings.AWS_REGION}.amazonaws.com",
+        f"https://{settings.MEDIA_S3_BUCKET_NAME}.s3.{settings.AWS_REGION}.amazonaws.com",
         settings.LOGSTASH_HOST,
         settings.SENTRY_DSN,
         *(os.getenv(name, default) for name, default in SDK_SERVICE_ENDPOINTS.items()),

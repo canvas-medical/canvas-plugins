@@ -50,14 +50,14 @@ async def _supervise(
     config: EgressConfig, command: Sequence[str], state: Path, tinyproxy_path: str
 ) -> int:
     config.write(state / "config.json")
-    (state / "allowlist").write_text("".join(f"{host}\n" for host in config.allowlist))
+    proxy = config.proxy_directory(state)
+    proxy.mkdir()
+    (proxy / "allowlist").write_text("".join(f"{host}\n" for host in config.allowlist))
     port = _free_port()
-    (state / "tinyproxy.conf").write_text(
-        TINYPROXY_CONFIG.format(port=port, allowlist=state / "allowlist")
-    )
+    (proxy / "tinyproxy.conf").write_text(tinyproxy_config(port, proxy / "allowlist"))
 
     tinyproxy = await asyncio.create_subprocess_exec(
-        tinyproxy_path, "-d", "-c", str(state / "tinyproxy.conf"), preexec_fn=linux.die_with_parent
+        tinyproxy_path, "-d", "-c", str(proxy / "tinyproxy.conf"), preexec_fn=linux.die_with_parent
     )
     try:
         await _wait_for_listener(port, tinyproxy)
@@ -90,6 +90,11 @@ async def _supervise(
         if tinyproxy.returncode is None:
             tinyproxy.terminate()
             await tinyproxy.wait()
+
+
+def tinyproxy_config(port: int, allowlist: Path) -> str:
+    """The tinyproxy configuration: listen on `port`, allow only the hosts in `allowlist`."""
+    return TINYPROXY_CONFIG.format(port=port, allowlist=allowlist)
 
 
 def _free_port() -> int:

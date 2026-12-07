@@ -14,8 +14,13 @@ from typing import Any
 
 CLONE_NEWNS = 0x00020000
 CLONE_NEWUSER = 0x10000000
+CLONE_NEWPID = 0x20000000
 CLONE_NEWNET = 0x40000000
 
+MS_RDONLY = 0x1
+MS_NOSUID = 0x2
+MS_NODEV = 0x4
+MS_NOEXEC = 0x8
 MS_BIND = 0x1000
 MS_REC = 0x4000
 MS_PRIVATE = 0x40000
@@ -68,11 +73,14 @@ def _call(name: str, *args: Any, what: str) -> None:
 def enter_namespaces() -> None:
     """Move this process into new user, network, and mount namespaces, as root inside them.
 
-    The process must be single-threaded. Its uid and gid map to 0 inside, so files it creates
-    keep their owner outside. Mounts become private, so nothing mounted here shows outside.
+    Its children start in a new PID namespace, the first as its PID 1, so they cannot see or
+    signal any process outside, all of which run as the same user. The process must be
+    single-threaded. Its uid and gid map to 0 inside, so files it creates keep their owner
+    outside. Mounts become private, so nothing mounted here shows outside.
     """
     uid, gid = os.getuid(), os.getgid()
-    _call("unshare", CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWNS, what="unshare")
+    flags = CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWNS | CLONE_NEWPID
+    _call("unshare", flags, what="unshare")
     Path("/proc/self/setgroups").write_text("deny")
     Path("/proc/self/uid_map").write_text(f"0 {uid} 1")
     Path("/proc/self/gid_map").write_text(f"0 {gid} 1")
@@ -82,6 +90,18 @@ def enter_namespaces() -> None:
 def bind_mount(source: Path, target: Path) -> None:
     """Mount `source` over `target`."""
     _call("mount", bytes(source), bytes(target), None, MS_BIND, None, what=f"bind {target}")
+
+
+def hide(directory: Path) -> None:
+    """Mount an empty, read-only directory over `directory`."""
+    flags = MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC
+    _call("mount", b"tmpfs", bytes(directory), b"tmpfs", flags, None, what=f"hide {directory}")
+
+
+def mount_proc() -> None:
+    """Mount a `/proc` that lists only this PID namespace's processes; for its PID 1."""
+    flags = MS_NOSUID | MS_NODEV | MS_NOEXEC
+    _call("mount", b"proc", b"/proc", b"proc", flags, None, what="mount /proc")
 
 
 def bring_up_loopback() -> None:

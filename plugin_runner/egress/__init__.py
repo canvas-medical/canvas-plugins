@@ -13,7 +13,10 @@ a Unix socket:
 - home-app reaches the runner over gRPC on `PLUGIN_RUNNER_GRPC_SOCKET`.
 
 There is no DNS inside and no route out, so a client that ignores the proxy settings
-cannot connect anywhere. The runner runs without capabilities.
+cannot connect anywhere. The runner runs without capabilities, in its own PID namespace,
+so it cannot signal or trace tinyproxy and the relays, which run as the same user, and
+tinyproxy's configuration and filter are hidden from it. A runner started outside the
+launcher refuses to serve while the allowlist is set.
 
 Modules: `config` (what may be reached), `supervisor` (outside), `confine` (inside),
 `relay` (the relays), `process` (running a child), `linux` (the system calls).

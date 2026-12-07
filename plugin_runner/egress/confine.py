@@ -3,7 +3,7 @@
     python -m plugin_runner.egress.confine STATE -- COMMAND...
 
 STATE is the supervisor's directory, holding the configuration and the Unix sockets its
-relays listen on.
+relays listen on. Its tinyproxy files are hidden inside, so nothing inside can change them.
 """
 
 import asyncio
@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from plugin_runner.egress import linux, process, relay
-from plugin_runner.egress.config import PROXY_PORT, EgressConfig, Forward
+from plugin_runner.egress.config import CONFINED_VARIABLE, PROXY_PORT, EgressConfig, Forward
 
 PROXY_URL = f"http://127.0.0.1:{PROXY_PORT}"
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
@@ -33,6 +33,7 @@ def main(argv: Sequence[str]) -> int:
     addresses = inside_addresses(config.forwards)
     _map_hostnames(state_path / "hosts", config.forwards, addresses)
     linux.bring_up_loopback()
+    linux.hide(config.proxy_directory(state_path))
 
     # Bound before capabilities go, in case a forwarded port is below 1024.
     proxy = _listener(socket.SOCK_STREAM, "127.0.0.1", PROXY_PORT)
@@ -40,8 +41,18 @@ def main(argv: Sequence[str]) -> int:
         _listener(_socket_kind(forward), address, forward.port)
         for forward, address in zip(config.forwards, addresses, strict=True)
     ]
-    linux.drop_capabilities()
 
+    # The child is PID 1 of the new PID namespace, and the runner its child, since a PID 1
+    # ignores signals it has no handler for. This process stays outside to relay signals.
+    pid = os.fork()
+    if pid:
+        for listener in [proxy, *forwards]:
+            listener.close()
+        return process.wait_for_fork(pid)
+
+    linux.die_with_parent()
+    linux.mount_proc()
+    linux.drop_capabilities()
     return asyncio.run(_run(state_path, config, proxy, forwards, command))
 
 
@@ -79,6 +90,7 @@ async def _run(
 
     env = {name: value for name, value in os.environ.items() if name not in BYPASS_VARIABLES}
     env.update(dict.fromkeys(PROXY_VARIABLES, PROXY_URL))
+    env[CONFINED_VARIABLE] = "1"
     return await process.run_child(command, env=env)
 
 

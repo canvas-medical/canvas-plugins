@@ -15,6 +15,7 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from django.core.exceptions import ImproperlyConfigured
 
 import plugin_runner.plugin_runner as plugin_runner_module
 import settings
@@ -2076,6 +2077,36 @@ def test_main_serves_on_the_grpc_socket_when_configured(
         assert grpc_socket.stat().st_mode & 0o777 == 0o666
     else:
         assert addresses == ["127.0.0.1:50051"]
+
+
+@pytest.mark.parametrize("confined", [False, True])
+@patch("plugin_runner.plugin_runner.reconcile_plugins")
+@patch("plugin_runner.plugin_runner.install_plugins")
+@patch("plugin_runner.plugin_runner.add_PluginRunnerServicer_to_server")
+@patch("plugin_runner.plugin_runner.grpc")
+def test_main_refuses_an_allowlist_without_confinement(
+    mock_grpc: MagicMock,
+    _mock_add_servicer: MagicMock,
+    _mock_install: MagicMock,
+    _mock_reconcile: MagicMock,
+    confined: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A runner started outside the egress launcher does not serve with its egress open."""
+    monkeypatch.setattr(settings, "PLUGIN_RUNNER_EGRESS_ALLOWLIST", "example.com")
+    if confined:
+        monkeypatch.setenv("PLUGIN_RUNNER_EGRESS_CONFINED", "1")
+    else:
+        monkeypatch.delenv("PLUGIN_RUNNER_EGRESS_CONFINED", raising=False)
+    mock_grpc.server.return_value.wait_for_termination.side_effect = KeyboardInterrupt
+
+    if confined:
+        main(specified_plugin_paths=[])
+        mock_grpc.server.return_value.start.assert_called_once()
+    else:
+        with pytest.raises(ImproperlyConfigured, match="python -m plugin_runner.egress"):
+            main(specified_plugin_paths=[])
+        mock_grpc.server.assert_not_called()
 
 
 @pytest.mark.parametrize(

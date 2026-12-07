@@ -3,13 +3,17 @@ import gc
 import os
 import platform
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
 import textwrap
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from unittest.mock import MagicMock
 from urllib.parse import urlsplit
 
 import pytest
@@ -18,8 +22,9 @@ from django.core.exceptions import ImproperlyConfigured
 import settings
 from canvas_sdk.utils.http import OntologiesHttp, PharmacyHttp, ScienceHttp
 from canvas_sdk.utils.pdf import PdfGenerator
+from plugin_runner import installation
 from plugin_runner.egress import __main__ as launcher
-from plugin_runner.egress import config, confine, process, relay, supervisor
+from plugin_runner.egress import config, confine, linux, process, relay, supervisor
 from plugin_runner.egress.config import EgressConfig, Forward
 from plugin_runner.egress.confine import inside_addresses
 
@@ -66,11 +71,11 @@ def test_load_adds_the_runners_own_hosts_and_services(confined: None) -> None:
     assert egress.allowlist == (
         "*.example.org",
         "api.example.com",
+        f"{settings.MEDIA_S3_BUCKET_NAME}.s3.{settings.AWS_REGION}.amazonaws.com",
         "logs.example.com",
         "o1.ingest.sentry.io",
         "ontologies.canvasmedical.com",
         "pharmacy-2017071.canvasmedical.com",
-        f"s3-{settings.AWS_REGION}.amazonaws.com",
         "science.canvasmedical.com",
         "web-to-pdf.canvasmedical.com",
     )
@@ -142,6 +147,31 @@ def test_runner_hosts_cover_the_sdk_service_clients(
 
     for client in clients:
         assert urlsplit(client._http_client._base_url).hostname in hosts
+
+
+def test_runner_hosts_cover_plugin_downloads_from_the_plugin_bucket_only(
+    confined: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plugin packages come from the plugin bucket's own host, and no other bucket's is allowed.
+
+    The regional S3 host serves every bucket in the region, named in the path.
+    """
+    requested: list[str] = []
+
+    def request(*, url: str, **_kwargs: object) -> MagicMock:
+        requested.append(url)
+        return MagicMock(content=b"package")
+
+    monkeypatch.setattr(installation.requests, "request", request)
+
+    with installation.download_plugin("plugin.tar.gz"):
+        pass
+
+    [url] = requested
+    hosts = config.runner_hosts()
+    assert urlsplit(url).hostname in hosts
+    assert f"s3-{settings.AWS_REGION}.amazonaws.com" not in hosts
+    assert f"s3.{settings.AWS_REGION}.amazonaws.com" not in hosts
 
 
 def test_config_survives_the_trip_into_the_namespace(confined: None, tmp_path: Path) -> None:
@@ -344,7 +374,7 @@ def _can_confine() -> bool:
 
 PROBES = textwrap.dedent(
     """
-    import socket, sys, urllib.request
+    import os, socket, sys, urllib.request
 
     def attempt(name, action):
         try:
@@ -367,6 +397,33 @@ PROBES = textwrap.dedent(
         with socket.create_connection((sys.argv[1], int(sys.argv[2])), timeout=5) as sock:
             sock.sendall(b"through")
 
+    def tunnel(port):
+        with socket.create_connection(("127.0.0.1", 3128), timeout=15) as sock:
+            sock.sendall(f"CONNECT example.com:{port} HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n".encode())
+            status = sock.recv(64).split(b"\\r\\n")[0]
+        if b" 200 " not in status:
+            raise ConnectionRefusedError(status.decode())
+
+    # The state directory is in the arguments of confine, which is PID 1 here.
+    arguments = open("/proc/1/cmdline").read().split("\\0")
+    proxy_files = os.path.join(arguments[arguments.index("plugin_runner.egress.confine") + 1], "proxy")
+
+    def find_tinyproxy():
+        for entry in filter(str.isdigit, os.listdir("/proc")):
+            if open(f"/proc/{entry}/comm").read().strip() == "tinyproxy":
+                return
+        raise LookupError("no tinyproxy in /proc")
+
+    def append_to_filter():
+        with open(os.path.join(proxy_files, "allowlist"), "a") as allowlist:
+            allowlist.write("www.google.com\\n")
+
+    attempt("tunnel to 443", lambda: tunnel(443))
+    attempt("tunnel to 80", lambda: tunnel(80))
+    attempt("see tinyproxy", find_tinyproxy)
+    attempt("read filter", lambda: open(os.path.join(proxy_files, "allowlist")).read())
+    attempt("append to filter", append_to_filter)
+    print(f"pid: {os.getpid()}")
     attempt("allowlisted", lambda: fetch("https://example.com/"))
     attempt("other host", lambda: fetch("https://www.google.com/"))
     attempt("raw socket", lambda: socket.create_connection(("1.1.1.1", 443), timeout=5))
@@ -380,16 +437,25 @@ PROBES = textwrap.dedent(
 )
 
 
-@pytest.mark.skipif(not _can_confine(), reason="needs Linux user namespaces and tinyproxy")
 def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
     """The whole launcher, end to end, against the internet and two local services.
 
     The forwarded service is addressed by this machine's hostname, which resolves outside to
-    a non-loopback address, so inside it has to be mapped to its relay.
+    a non-loopback address, so inside it has to be mapped to its relay. CI sets
+    `PLUGIN_RUNNER_EGRESS_TEST_REQUIRED`, so this fails there rather than skip.
     """
     hostname = socket.gethostname()
-    if socket.gethostbyname(hostname).startswith("127."):
-        pytest.skip("this machine's hostname resolves to loopback")
+    unavailable = (
+        "needs Linux user namespaces and tinyproxy"
+        if not _can_confine()
+        else "needs a hostname that resolves to a non-loopback address"
+        if socket.gethostbyname(hostname).startswith("127.")
+        else None
+    )
+    if unavailable and os.getenv("PLUGIN_RUNNER_EGRESS_TEST_REQUIRED"):
+        pytest.fail(unavailable)
+    if unavailable:
+        pytest.skip(unavailable)
     forward = socket.socket()
     forward.bind(("0.0.0.0", 0))
     forward.listen()
@@ -418,6 +484,12 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
     outcomes = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
 
     assert result.returncode == 0, result.stderr
+    assert outcomes["tunnel to 443"] == "allowed"
+    assert outcomes["tunnel to 80"].startswith("blocked")
+    assert outcomes["see tinyproxy"].startswith("blocked")
+    assert outcomes["read filter"].startswith("blocked")
+    assert outcomes["append to filter"].startswith("blocked")
+    assert outcomes["pid"] == "2"
     assert outcomes["allowlisted"] == "allowed"
     assert outcomes["other host"].startswith("blocked")
     assert outcomes["raw socket"].startswith("blocked")
@@ -478,6 +550,94 @@ def test_confine_requires_a_command() -> None:
         confine.main(["/state", "runner"])
 
 
+@pytest.mark.parametrize("side", ["child", "parent"])
+def test_confine_hides_the_proxy_and_drops_capabilities_before_the_runner_starts(
+    side: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner starts in its own PID namespace, without capabilities or tinyproxy's files.
+
+    The forked child becomes PID 1 of the new PID namespace; the parent only waits for it.
+    """
+    egress = EgressConfig(allowlist=("example.com",), forwards=(Forward("localhost", 8125, "udp"),))
+    egress.write(tmp_path / "config.json")
+    steps: list[str] = []
+
+    def step(name: str, result: object = None) -> Callable[..., object]:
+        def record(*args: object, **_kwargs: object) -> object:
+            steps.append(name if name != "hide" else f"hide {Path(str(args[0])).name}")
+            return result
+
+        return record
+
+    for name in [
+        "enter_namespaces",
+        "bring_up_loopback",
+        "hide",
+        "die_with_parent",
+        "mount_proc",
+        "drop_capabilities",
+    ]:
+        monkeypatch.setattr(linux, name, step(name))
+    monkeypatch.setattr(confine, "_map_hostnames", step("map_hostnames"))
+    monkeypatch.setattr(confine, "_listener", step("listen", MagicMock()))
+    monkeypatch.setattr(os, "fork", step("fork", 0 if side == "child" else 4321))
+    monkeypatch.setattr(process, "wait_for_fork", step("wait for 4321", 7))
+
+    async def run(*_args: object) -> int:
+        steps.append("run the runner")
+        return 9
+
+    monkeypatch.setattr(confine, "_run", run)
+
+    status = confine.main([str(tmp_path), "--", "runner"])
+
+    setup = ["enter_namespaces", "map_hostnames", "bring_up_loopback", "hide proxy"]
+    setup += ["listen", "listen", "fork"]
+    if side == "child":
+        inside = ["die_with_parent", "mount_proc", "drop_capabilities", "run the runner"]
+        assert (status, steps) == (9, setup + inside)
+    else:
+        assert (status, steps) == (7, [*setup, "wait for 4321"])
+
+
+def test_tinyproxy_allows_only_listed_hosts_and_only_https_tunnels() -> None:
+    """Default deny, whole-host matching against the allowlist, and CONNECT to 443 only."""
+    lines = supervisor.tinyproxy_config(4000, Path("/state/proxy/allowlist")).splitlines()
+
+    assert {
+        "Port 4000",
+        "Listen 127.0.0.1",
+        'Filter "/state/proxy/allowlist"',
+        "FilterType fnmatch",
+        "FilterDefaultDeny Yes",
+        "ConnectPort 443",
+    } <= set(lines)
+    assert [line for line in lines if line.startswith("ConnectPort")] == ["ConnectPort 443"]
+
+
+@linux_only
+@pytest.mark.parametrize("ending", ["exit", "signal"])
+def test_wait_for_fork_passes_signals_on_and_returns_the_status(ending: str) -> None:
+    """Outside the PID namespace, confine stops when its PID 1 does, and passes it SIGTERM."""
+    handlers = {signum: signal.getsignal(signum) for signum in process.FORWARDED_SIGNALS}
+    pid = os.fork()
+    if pid == 0:
+        if ending == "exit":
+            os._exit(3)
+        time.sleep(30)
+        os._exit(0)
+
+    try:
+        if ending == "signal":
+            threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGTERM)).start()
+        status = process.wait_for_fork(pid)
+    finally:
+        for signum, handler in handlers.items():
+            signal.signal(signum, handler)
+
+    assert status == (3 if ending == "exit" else 128 + signal.SIGTERM)
+
+
 def test_confined_relays_lead_to_the_supervisors_sockets(
     socket_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -523,6 +683,7 @@ def test_confined_relays_lead_to_the_supervisors_sockets(
     assert command == ["runner"]
     assert env["HTTPS_PROXY"] == env["http_proxy"] == confine.PROXY_URL
     assert "NO_PROXY" not in env
+    assert env[config.CONFINED_VARIABLE] == "1"
 
 
 def test_supervise_requires_tinyproxy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -565,7 +726,8 @@ def test_supervise_starts_the_proxy_and_relays_then_runs_the_confined_command(
     async def run_child(command: list[str], *, watch: dict[str, asyncio.subprocess.Process]) -> int:
         state = Path(command[3])
         seen["command"] = command
-        seen["allowlist"] = (state / "allowlist").read_text()
+        seen["allowlist"] = (state / "proxy" / "allowlist").read_text()
+        seen["tinyproxy.conf"] = (state / "proxy" / "tinyproxy.conf").read_text()
         seen["config"] = EgressConfig.read(state / "config.json")
         seen["sockets"] = sorted(path.name for path in state.glob("*.sock"))
         seen["tinyproxy running"] = watch["tinyproxy"].returncode is None
@@ -579,6 +741,7 @@ def test_supervise_starts_the_proxy_and_relays_then_runs_the_confined_command(
     assert command[:3] == [sys.executable, "-m", "plugin_runner.egress.confine"]
     assert command[4:] == ["--", "runner"]
     assert seen["allowlist"] == "api.example.com\nexample.com\n"
+    assert f'Filter "{Path(command[3]) / "proxy" / "allowlist"}"' in str(seen["tinyproxy.conf"])
     assert seen["config"] == egress
     assert seen["sockets"] == ["forward-0.sock", "forward-1.sock", "proxy.sock"]
     assert seen["tinyproxy running"] is True
