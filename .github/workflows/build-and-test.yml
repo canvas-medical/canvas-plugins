@@ -71,22 +71,15 @@ jobs:
           retention-days: 5
           if-no-files-found: error
 
-      - name: Install pipx
-        run: pip install pipx
-        shell: bash
-
-      # pipx refuses a home other accounts can write to, as the runner image's /opt/pipx is,
-      # so it installs into one this job's user creates, writable by that user only.
       - name: Test the distribution
         env:
           CUSTOMER_IDENTIFIER: "ci-distribution"
-          PIPX_HOME: ${{ runner.temp }}/pipx
-          PIPX_BIN_DIR: ${{ runner.temp }}/pipx/bin
+          UV_PYTHON: ${{ matrix.version }}
         run: |
           umask 022
           uv build
-          pipx install dist/*.whl
-          "$PIPX_BIN_DIR/canvas" --version
+          uv tool install dist/*.whl
+          "$(uv tool dir --bin)/canvas" --version
           rm -rf dist/
         shell: bash
 
