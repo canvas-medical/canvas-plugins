@@ -3,7 +3,8 @@
 A Unix socket is a file, so it reaches across network namespaces where TCP and UDP cannot.
 Inside the namespace a relay listens on a loopback address and passes everything to a Unix
 socket; outside, a relay listens on that Unix socket and passes everything to the real
-destination.
+destination. The gRPC socket runs the other way: inside, a relay listens on it and passes each
+connection to the runner's loopback port.
 """
 
 import asyncio

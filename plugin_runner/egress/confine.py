@@ -5,7 +5,8 @@
 STATE is the supervisor's directory, holding the configuration and the Unix sockets its
 relays listen on. Its tinyproxy files are hidden inside, so nothing inside can change them.
 This process binds the gRPC socket from the configuration and relays it to the runner's
-loopback port, so the runner never creates a Unix socket and cannot be made to use one.
+loopback port, so the runner needs no Unix socket beyond connected stream pairs, the only kind
+its seccomp filter lets it create.
 """
 
 import asyncio
@@ -112,7 +113,10 @@ async def _run(
 
 
 def _confine_runner() -> None:
-    """Run in the runner's process before its exec: die with this process, no Unix sockets."""
+    """Run in the runner's process before its exec.
+
+    Die with this process, and allow no Unix socket that could reach a path.
+    """
     linux.die_with_parent()
     linux.forbid_unix_sockets()
 

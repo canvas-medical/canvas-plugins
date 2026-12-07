@@ -186,7 +186,7 @@ def drop_capabilities() -> None:
 
 
 def forbid_unix_sockets() -> None:
-    """Make this process and its children unable to create Unix sockets, with a seccomp filter.
+    """Limit this process and its children to Unix stream pairs, with a seccomp filter.
 
     A Unix socket is a file, so it crosses network namespaces: with one, the runner could
     connect or send to any socket outside. `socket()` is allowed only for IPv4, IPv6, and
@@ -204,8 +204,8 @@ def forbid_unix_sockets() -> None:
     numbers = _MACHINES[machine]
     deny = SECCOMP_RET_ERRNO | errno.EPERM
 
-    # Each step is (opcode, operand, label if equal or at least, label otherwise); a load or an
-    # AND has neither and continues. "next" is the following step.
+    # Each step is (its label, opcode, operand, label if equal or at least, label otherwise); a
+    # load or an AND has neither jump label and continues. "next" is the following step.
     steps: list[tuple[str | None, int, int, str, str]] = []
 
     def step(label: str | None, code: int, k: int, true: str = "", false: str = "") -> None:
