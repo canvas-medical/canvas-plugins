@@ -75,13 +75,18 @@ jobs:
         run: pip install pipx
         shell: bash
 
+      # pipx refuses a home other accounts can write to, as the runner image's /opt/pipx is,
+      # so it installs into one this job's user creates, writable by that user only.
       - name: Test the distribution
         env:
           CUSTOMER_IDENTIFIER: "ci-distribution"
+          PIPX_HOME: ${{ runner.temp }}/pipx
+          PIPX_BIN_DIR: ${{ runner.temp }}/pipx/bin
         run: |
+          umask 022
           uv build
           pipx install dist/*.whl
-          canvas --version
+          "$PIPX_BIN_DIR/canvas" --version
           rm -rf dist/
         shell: bash
 
