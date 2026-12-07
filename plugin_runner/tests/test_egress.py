@@ -329,6 +329,7 @@ def test_no_allowlist_runs_the_command_as_it_is() -> None:
         env={**os.environ, "PLUGIN_RUNNER_EGRESS_ALLOWLIST": ""},
         capture_output=True,
         text=True,
+        check=False,
     )
 
     assert (result.returncode, result.stdout) == (4, "ran\n")
@@ -337,7 +338,7 @@ def test_no_allowlist_runs_the_command_as_it_is() -> None:
 def _can_confine() -> bool:
     if platform.system() != "Linux" or not shutil.which("tinyproxy"):
         return False
-    probe = subprocess.run(["unshare", "--user", "--net", "true"], capture_output=True)
+    probe = subprocess.run(["unshare", "--user", "--net", "true"], capture_output=True, check=False)
     return probe.returncode == 0
 
 
@@ -412,6 +413,7 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     outcomes = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
 
