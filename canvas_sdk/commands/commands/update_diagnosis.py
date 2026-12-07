@@ -53,7 +53,8 @@ class UpdateDiagnosisCommand(BaseCommand):
     a ValidationError when the effect is built, since the card shows them only for a charted
     condition; an edit to such a code clears them. When the patient isn't known yet (a note
     created by an earlier effect in the same handler), Canvas refuses the whole effect after the
-    handler returns, with no error back to the plugin. A `category_domain` with
+    handler returns, with no error back to the plugin, so the plugin should confirm the code is on
+    the patient's chart before sending these fields. A `category_domain` with
     `show_in_problem_list=False` is refused here when both are sent together, and at commit when
     the stored pair has them.
 
