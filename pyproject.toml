@@ -130,7 +130,14 @@ include = [
 
 [tool.hatch.build.targets.wheel]
 artifacts = ["plugin_runner/allowed-module-imports.json"]
-exclude = ["**/tests/*", "conftest.py", "test_*.py", "tests.py"]
+# The egress supervisor's Go source ships in the sdist, for home-app's image to build.
+exclude = [
+  "**/tests/*",
+  "conftest.py",
+  "plugin_runner/egress/go",
+  "test_*.py",
+  "tests.py"
+]
 include = [
   "canvas_cli",
   "canvas_generated",
