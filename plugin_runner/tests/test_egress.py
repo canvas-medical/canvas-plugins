@@ -867,6 +867,11 @@ def test_unix_sockets_are_refused_while_tcp_and_stream_pairs_work() -> None:
             failures += not refused(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
             failures += not refused(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM))
             failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM))
+            # Linux makes a raw Unix socket a datagram one, so a raw pair can be re-pointed.
+            failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, socket.SOCK_RAW))
+            if sys.platform == "linux":  # the flags exist only there
+                flagged = socket.SOCK_DGRAM | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC
+                failures += not refused(lambda: socket.socketpair(socket.AF_UNIX, flagged))
             for pair in (socket.socket(socket.AF_INET), *socket.socketpair()):
                 pair.close()
         except BaseException:

@@ -50,7 +50,7 @@ SECCOMP_DATA_ARG0 = 16
 SECCOMP_DATA_ARG1 = 24
 
 AF_UNIX = 1
-SOCK_DGRAM = 2
+SOCK_STREAM = 1
 SOCK_TYPE_MASK = 0xF
 
 SIOCGIFFLAGS = 0x8913
@@ -188,8 +188,8 @@ def forbid_unix_sockets() -> None:
 
     A Unix socket is a file, so it crosses network namespaces: with one, the runner could
     connect or send to any socket outside. Without `socket(AF_UNIX)`, it can do neither.
-    A datagram `socketpair` is refused too, since its ends could be pointed at a path.
-    Stream pairs stay, for Python's own use. `io_uring_setup` is refused because io_uring
+    A `socketpair` is allowed only as a stream pair, for Python's own use: datagram ends, and
+    raw ones, which Linux makes datagram, could be pointed at a path. `io_uring_setup` is refused because io_uring
     performs socket calls outside the filter, as are other architectures' syscall numbers.
     Every refusal fails with EPERM. Needs no-new-privileges, which `drop_capabilities` sets.
     """
@@ -219,7 +219,7 @@ def forbid_unix_sockets() -> None:
     step(None, BPF_JEQ_K, AF_UNIX, "deny", "allow")
     step("socketpair", BPF_LD_W_ABS, SECCOMP_DATA_ARG1)
     step(None, BPF_AND_K, SOCK_TYPE_MASK)
-    step(None, BPF_JEQ_K, SOCK_DGRAM, "deny", "allow")
+    step(None, BPF_JEQ_K, SOCK_STREAM, "allow", "deny")
     step("deny", BPF_RET_K, deny)
     step("allow", BPF_RET_K, SECCOMP_RET_ALLOW)
 
