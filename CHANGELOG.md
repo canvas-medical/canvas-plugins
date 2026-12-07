@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v1.33.0 (2026-12-07)
+
+### Continuous Integration
+
+- Install the built distribution with uv tool instead of pipx
+  ([#2069](https://github.com/canvas-medical/canvas-plugins/pull/2069),
+  [`be774e4`](https://github.com/canvas-medical/canvas-plugins/commit/be774e48cda17373bb66f8cf8dff0c8957b3f9f8))
+
+### Features
+
+- Let UpdateDiagnosisCommand send the Assess fields and read back what it assessed (KOALA-8903)
+  ([#2063](https://github.com/canvas-medical/canvas-plugins/pull/2063),
+  [`0e46ec2`](https://github.com/canvas-medical/canvas-plugins/commit/0e46ec298bca7eb09790de539f6c91bf46d999c1))
+
+
 ## v1.32.0 (2026-12-07)
 
 ### Features
