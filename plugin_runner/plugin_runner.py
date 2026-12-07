@@ -92,6 +92,7 @@ from logger import log
 from logger.logger import plugin_context
 from plugin_runner.authentication import token_for_plugin
 from plugin_runner.ddl import generate_plugin_migrations
+from plugin_runner.egress import config as egress_config
 from plugin_runner.event_registry import EventRegistry
 from plugin_runner.exceptions import (
     NamespaceAccessError,
@@ -2193,6 +2194,7 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
             "plugin's GraphQL token; with ENV other than production a development key "
             "is used."
         )
+    egress_config.require_confinement()
 
     port = "50051"
 
@@ -2213,6 +2215,10 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
         ),
     )
     server.add_insecure_port("127.0.0.1:" + port)
+    if settings.PLUGIN_RUNNER_GRPC_SOCKET:
+        server.add_insecure_port(f"unix:{settings.PLUGIN_RUNNER_GRPC_SOCKET}")
+        # home-app's processes run as other users, like any local caller of the TCP port.
+        os.chmod(settings.PLUGIN_RUNNER_GRPC_SOCKET, 0o666)
 
     add_PluginRunnerServicer_to_server(PluginRunner(), server)
 
