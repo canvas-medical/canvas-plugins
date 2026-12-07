@@ -1,6 +1,79 @@
 # CHANGELOG
 
 
+## v1.31.1 (2026-12-04)
+
+### Bug Fixes
+
+- Refuse rescheduling a cancelled or no-show appointment (KOALA-7271)
+  ([#2058](https://github.com/canvas-medical/canvas-plugins/pull/2058),
+  [`9369c26`](https://github.com/canvas-medical/canvas-plugins/commit/9369c2689b42536ff5dc0283c4af38bb40af495a))
+
+
+## v1.31.0 (2026-12-04)
+
+### Features
+
+- Add effects that text and email a patient through Canvas
+  ([#2051](https://github.com/canvas-medical/canvas-plugins/pull/2051),
+  [`7c10a54`](https://github.com/canvas-medical/canvas-plugins/commit/7c10a54c1b013ed5d353c74d45f0ac0f585bc8af))
+
+
+## v1.30.0 (2026-12-04)
+
+### Features
+
+- Support Python 3.15 ([#1996](https://github.com/canvas-medical/canvas-plugins/pull/1996),
+  [`fe247c9`](https://github.com/canvas-medical/canvas-plugins/commit/fe247c908b5a664852895c9fe7f13eb4c5246e61))
+
+Co-authored-by: José Magalhães <jose.magalhaes@canvasmedical.com>
+
+
+## v1.29.1 (2026-12-03)
+
+### Bug Fixes
+
+- Keep the patient's questions and the diagnosis each problem was given when structuring a visit
+  ([#2055](https://github.com/canvas-medical/canvas-plugins/pull/2055),
+  [`ffba9b3`](https://github.com/canvas-medical/canvas-plugins/commit/ffba9b33952b8875aeacf23403399fe26f0d4aaf))
+
+### Continuous Integration
+
+- Require a linked Jira ticket on pull requests
+  ([#2059](https://github.com/canvas-medical/canvas-plugins/pull/2059),
+  [`b3dae55`](https://github.com/canvas-medical/canvas-plugins/commit/b3dae55d3a1388806418d3ee291fca44b87f6cfc))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
+## v1.29.0 (2026-12-02)
+
+### Features
+
+- **data**: Remove body_site_id from LabOrderSpecimen (KOALA-8744)
+  ([#2049](https://github.com/canvas-medical/canvas-plugins/pull/2049),
+  [`8271714`](https://github.com/canvas-medical/canvas-plugins/commit/827171403ca53d1043e06bf9fd4d2cc402e27f3d))
+
+
+## v1.28.0 (2026-12-02)
+
+### Features
+
+- **agents**: Search_note_text finds a patient's notes by their free text
+  ([#1983](https://github.com/canvas-medical/canvas-plugins/pull/1983),
+  [`aa66111`](https://github.com/canvas-medical/canvas-plugins/commit/aa661116e3f05838fc41f4e7a2b9454d59fa38d6))
+
+Co-authored-by: canvas-sisyphus[bot] <281418598+canvas-sisyphus[bot]@users.noreply.github.com>
+
+Co-authored-by: aaryanxshah <130312042+aaryanxshah@users.noreply.github.com>
+
+Co-authored-by: Aaryan Shah <toaaryanshah@gmail.com>
+
+- **data**: Remove deprecated interview template, send event, visual finding and suspect HCC models
+  (KOALA-8641) ([#2038](https://github.com/canvas-medical/canvas-plugins/pull/2038),
+  [`196b0f7`](https://github.com/canvas-medical/canvas-plugins/commit/196b0f703c3f1b9dc2c814492cd6491de19de15e))
+
+
 ## v1.27.0 (2026-12-01)
 
 ### Features

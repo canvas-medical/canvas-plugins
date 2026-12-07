@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        version: [3.11, 3.12, 3.13, 3.14 ]
+        version: [3.11, 3.12, 3.13, 3.14, 3.15 ]
     steps:
       - uses: actions/checkout@v5
       - uses: ./.github/actions/install-python-and-uv
@@ -24,9 +24,25 @@ jobs:
           PYTHON_VERSION: ${{ matrix.version }}
       - uses: ./.github/actions/install-canvas
 
+      # The plugin runner's egress test confines a command with tinyproxy in user namespaces,
+      # which Ubuntu restricts to AppArmor-profiled programs unless this sysctl is off.
+      # Ubuntu's AppArmor profile for tinyproxy reads only /etc/tinyproxy/tinyproxy.conf, so
+      # the local rule lets it read the configuration and filter the supervisor writes.
+      - name: Install tinyproxy and allow user namespaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends tinyproxy-bin
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+          if [ -f /etc/apparmor.d/tinyproxy ]; then
+            echo 'file r /tmp/plugin-runner-egress-*/proxy/*,' | sudo tee /etc/apparmor.d/local/tinyproxy
+            sudo apparmor_parser --replace /etc/apparmor.d/tinyproxy
+          fi
+
       # Run Pytest unit tests via uv.
       - name: Run Pytest unit tests
         env:
+          # The egress test fails instead of skipping when it cannot confine.
+          PLUGIN_RUNNER_EGRESS_TEST_REQUIRED: "1"
           CUSTOMER_IDENTIFIER: "ci-unit-tests"
           INTEGRATION_TEST_URL: "https://api-test-clinic.canvasmedical.com"
           INTEGRATION_TEST_CLIENT_ID: ${{ secrets.INTEGRATION_TEST_CLIENT_ID }}
@@ -59,13 +75,18 @@ jobs:
         run: pip install pipx
         shell: bash
 
+      # pipx refuses a home other accounts can write to, as the runner image's /opt/pipx is,
+      # so it installs into one this job's user creates, writable by that user only.
       - name: Test the distribution
         env:
           CUSTOMER_IDENTIFIER: "ci-distribution"
+          PIPX_HOME: ${{ runner.temp }}/pipx
+          PIPX_BIN_DIR: ${{ runner.temp }}/pipx/bin
         run: |
+          umask 022
           uv build
           pipx install dist/*.whl
-          canvas --version
+          "$PIPX_BIN_DIR/canvas" --version
           rm -rf dist/
         shell: bash
 

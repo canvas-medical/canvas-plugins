@@ -2616,20 +2616,28 @@ PORTAL_INVITATION_CLAIMED: EventType
 PORTAL_INVITATION_REJECTED: EventType
 
 class Event(_message.Message):
-    __slots__ = ("type", "target", "context", "target_type", "actor", "source")
+    __slots__ = ("type", "target", "context", "target_type", "actor", "source", "recipients")
     TYPE_FIELD_NUMBER: _ClassVar[int]
     TARGET_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_FIELD_NUMBER: _ClassVar[int]
     TARGET_TYPE_FIELD_NUMBER: _ClassVar[int]
     ACTOR_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
+    RECIPIENTS_FIELD_NUMBER: _ClassVar[int]
     type: EventType
     target: str
     context: str
     target_type: str
     actor: str
     source: str
-    def __init__(self, type: _Optional[_Union[EventType, str]] = ..., target: _Optional[str] = ..., context: _Optional[str] = ..., target_type: _Optional[str] = ..., actor: _Optional[str] = ..., source: _Optional[str] = ...) -> None: ...
+    recipients: EventRecipients
+    def __init__(self, type: _Optional[_Union[EventType, str]] = ..., target: _Optional[str] = ..., context: _Optional[str] = ..., target_type: _Optional[str] = ..., actor: _Optional[str] = ..., source: _Optional[str] = ..., recipients: _Optional[_Union[EventRecipients, _Mapping]] = ...) -> None: ...
+
+class EventRecipients(_message.Message):
+    __slots__ = ("plugin_names",)
+    PLUGIN_NAMES_FIELD_NUMBER: _ClassVar[int]
+    plugin_names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, plugin_names: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class AgentToolCall(_message.Message):
     __slots__ = ("name", "ok", "error_type", "duration_ms")
@@ -2641,7 +2649,7 @@ class AgentToolCall(_message.Message):
     ok: bool
     error_type: str
     duration_ms: int
-    def __init__(self, name: _Optional[str] = ..., ok: bool = ..., error_type: _Optional[str] = ..., duration_ms: _Optional[int] = ...) -> None: ...
+    def __init__(self, name: _Optional[str] = ..., ok: _Optional[bool] = ..., error_type: _Optional[str] = ..., duration_ms: _Optional[int] = ...) -> None: ...
 
 class AgentRunSummary(_message.Message):
     __slots__ = ("model_calls", "stop_reason", "effects_returned", "effects_dropped", "tool_calls")
@@ -2671,7 +2679,7 @@ class AgentRunProgress(_message.Message):
     label: str
     ok: bool
     text: str
-    def __init__(self, kind: _Optional[str] = ..., phase: _Optional[str] = ..., elapsed_ms: _Optional[int] = ..., label: _Optional[str] = ..., ok: bool = ..., text: _Optional[str] = ...) -> None: ...
+    def __init__(self, kind: _Optional[str] = ..., phase: _Optional[str] = ..., elapsed_ms: _Optional[int] = ..., label: _Optional[str] = ..., ok: _Optional[bool] = ..., text: _Optional[str] = ...) -> None: ...
 
 class EventResponse(_message.Message):
     __slots__ = ("success", "effects", "error_kind", "agent_run", "progress")
@@ -2685,4 +2693,4 @@ class EventResponse(_message.Message):
     error_kind: str
     agent_run: AgentRunSummary
     progress: AgentRunProgress
-    def __init__(self, success: bool = ..., effects: _Optional[_Iterable[_Union[_effects_pb2.Effect, _Mapping]]] = ..., error_kind: _Optional[str] = ..., agent_run: _Optional[_Union[AgentRunSummary, _Mapping]] = ..., progress: _Optional[_Union[AgentRunProgress, _Mapping]] = ...) -> None: ...
+    def __init__(self, success: _Optional[bool] = ..., effects: _Optional[_Iterable[_Union[_effects_pb2.Effect, _Mapping]]] = ..., error_kind: _Optional[str] = ..., agent_run: _Optional[_Union[AgentRunSummary, _Mapping]] = ..., progress: _Optional[_Union[AgentRunProgress, _Mapping]] = ...) -> None: ...

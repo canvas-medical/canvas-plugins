@@ -6,7 +6,7 @@ import warnings
 from canvas_generated.messages import events_pb2 as canvas__generated_dot_messages_dot_events__pb2
 from canvas_generated.messages import plugins_pb2 as canvas__generated_dot_messages_dot_plugins__pb2
 
-GRPC_GENERATED_VERSION = '1.78.0'
+GRPC_GENERATED_VERSION = '1.85.4'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -26,7 +26,7 @@ if _version_not_supported:
     )
 
 
-class PluginRunnerStub(object):
+class PluginRunnerStub:
     """Missing associated documentation comment in .proto file."""
 
     def __init__(self, channel):
@@ -60,6 +60,11 @@ class PluginRunnerStub(object):
                 request_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesRequest.SerializeToString,
                 response_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesResponse.FromString,
                 _registered_method=True)
+        self.GetEventTypePlugins = channel.unary_unary(
+                '/canvas.PluginRunner/GetEventTypePlugins',
+                request_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsRequest.SerializeToString,
+                response_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsResponse.FromString,
+                _registered_method=True)
         self.RunAgent = channel.unary_stream(
                 '/canvas.PluginRunner/RunAgent',
                 request_serializer=canvas__generated_dot_messages_dot_plugins__pb2.RunAgentRequest.SerializeToString,
@@ -67,7 +72,7 @@ class PluginRunnerStub(object):
                 _registered_method=True)
 
 
-class PluginRunnerServicer(object):
+class PluginRunnerServicer:
     """Missing associated documentation comment in .proto file."""
 
     def HandleEvent(self, request, context):
@@ -95,6 +100,12 @@ class PluginRunnerServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def GetRegisteredEventTypes(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetEventTypePlugins(self, request, context):
         """Missing associated documentation comment in .proto file."""
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -136,6 +147,11 @@ def add_PluginRunnerServicer_to_server(servicer, server):
                     request_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesRequest.FromString,
                     response_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesResponse.SerializeToString,
             ),
+            'GetEventTypePlugins': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetEventTypePlugins,
+                    request_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsRequest.FromString,
+                    response_serializer=canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsResponse.SerializeToString,
+            ),
             'RunAgent': grpc.unary_stream_rpc_method_handler(
                     servicer.RunAgent,
                     request_deserializer=canvas__generated_dot_messages_dot_plugins__pb2.RunAgentRequest.FromString,
@@ -149,7 +165,7 @@ def add_PluginRunnerServicer_to_server(servicer, server):
 
 
  # This class is part of an EXPERIMENTAL API.
-class PluginRunner(object):
+class PluginRunner:
     """Missing associated documentation comment in .proto file."""
 
     @staticmethod
@@ -277,6 +293,33 @@ class PluginRunner(object):
             '/canvas.PluginRunner/GetRegisteredEventTypes',
             canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesRequest.SerializeToString,
             canvas__generated_dot_messages_dot_plugins__pb2.GetRegisteredEventTypesResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetEventTypePlugins(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/canvas.PluginRunner/GetEventTypePlugins',
+            canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsRequest.SerializeToString,
+            canvas__generated_dot_messages_dot_plugins__pb2.GetEventTypePluginsResponse.FromString,
             options,
             channel_credentials,
             insecure,

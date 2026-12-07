@@ -199,10 +199,9 @@ def fetch_plugin_secrets(plugin_name: str) -> dict[str, str]:
 def download_plugin(plugin_package: str) -> Generator[Path, None, None]:
     """Download the plugin package from the S3 bucket."""
     method = "GET"
-    host = f"s3-{AWS_REGION}.amazonaws.com"
-    bucket = MEDIA_S3_BUCKET_NAME
-    customer_identifier = CUSTOMER_IDENTIFIER
-    path = f"/{bucket}/{customer_identifier}/{plugin_package}"
+    # The bucket's own host, which serves no other bucket, so an egress allowlist can name it.
+    host = f"{MEDIA_S3_BUCKET_NAME}.s3.{AWS_REGION}.amazonaws.com"
+    path = f"/{CUSTOMER_IDENTIFIER}/{plugin_package}"
     payload = b"This is required for the AWS headers because it is part of the signature"
     pre_auth_headers: dict[str, str] = {}
     query: dict[str, str] = {}

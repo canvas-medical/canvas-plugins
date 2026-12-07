@@ -14,7 +14,7 @@ class ReloadPluginsResponse(_message.Message):
     __slots__ = ("success",)
     SUCCESS_FIELD_NUMBER: _ClassVar[int]
     success: bool
-    def __init__(self, success: bool = ...) -> None: ...
+    def __init__(self, success: _Optional[bool] = ...) -> None: ...
 
 class ReloadPluginRequest(_message.Message):
     __slots__ = ("plugin",)
@@ -26,7 +26,7 @@ class ReloadPluginResponse(_message.Message):
     __slots__ = ("success",)
     SUCCESS_FIELD_NUMBER: _ClassVar[int]
     success: bool
-    def __init__(self, success: bool = ...) -> None: ...
+    def __init__(self, success: _Optional[bool] = ...) -> None: ...
 
 class UnloadPluginRequest(_message.Message):
     __slots__ = ("plugin",)
@@ -38,7 +38,7 @@ class UnloadPluginResponse(_message.Message):
     __slots__ = ("success",)
     SUCCESS_FIELD_NUMBER: _ClassVar[int]
     success: bool
-    def __init__(self, success: bool = ...) -> None: ...
+    def __init__(self, success: _Optional[bool] = ...) -> None: ...
 
 class GetRegisteredEventTypesRequest(_message.Message):
     __slots__ = ()
@@ -52,7 +52,29 @@ class GetRegisteredEventTypesResponse(_message.Message):
     event_types: _containers.RepeatedScalarFieldContainer[str]
     registry_version: str
     ready: bool
-    def __init__(self, event_types: _Optional[_Iterable[str]] = ..., registry_version: _Optional[str] = ..., ready: bool = ...) -> None: ...
+    def __init__(self, event_types: _Optional[_Iterable[str]] = ..., registry_version: _Optional[str] = ..., ready: _Optional[bool] = ...) -> None: ...
+
+class GetEventTypePluginsRequest(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class EventTypePlugins(_message.Message):
+    __slots__ = ("event_type", "plugin_names")
+    EVENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    PLUGIN_NAMES_FIELD_NUMBER: _ClassVar[int]
+    event_type: str
+    plugin_names: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, event_type: _Optional[str] = ..., plugin_names: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class GetEventTypePluginsResponse(_message.Message):
+    __slots__ = ("event_types", "registry_version", "ready")
+    EVENT_TYPES_FIELD_NUMBER: _ClassVar[int]
+    REGISTRY_VERSION_FIELD_NUMBER: _ClassVar[int]
+    READY_FIELD_NUMBER: _ClassVar[int]
+    event_types: _containers.RepeatedCompositeFieldContainer[EventTypePlugins]
+    registry_version: str
+    ready: bool
+    def __init__(self, event_types: _Optional[_Iterable[_Union[EventTypePlugins, _Mapping]]] = ..., registry_version: _Optional[str] = ..., ready: _Optional[bool] = ...) -> None: ...
 
 class RunAgentRequest(_message.Message):
     __slots__ = ("agent_id", "scope_key", "run_id", "trigger_payload", "plugin_name", "handler_name", "requester", "subject", "capabilities", "stream_progress")
@@ -76,7 +98,7 @@ class RunAgentRequest(_message.Message):
     subject: RunAgentSubject
     capabilities: _containers.RepeatedScalarFieldContainer[str]
     stream_progress: bool
-    def __init__(self, agent_id: _Optional[str] = ..., scope_key: _Optional[str] = ..., run_id: _Optional[str] = ..., trigger_payload: _Optional[str] = ..., plugin_name: _Optional[str] = ..., handler_name: _Optional[str] = ..., requester: _Optional[_Union[RunAgentRequester, _Mapping]] = ..., subject: _Optional[_Union[RunAgentSubject, _Mapping]] = ..., capabilities: _Optional[_Iterable[str]] = ..., stream_progress: bool = ...) -> None: ...
+    def __init__(self, agent_id: _Optional[str] = ..., scope_key: _Optional[str] = ..., run_id: _Optional[str] = ..., trigger_payload: _Optional[str] = ..., plugin_name: _Optional[str] = ..., handler_name: _Optional[str] = ..., requester: _Optional[_Union[RunAgentRequester, _Mapping]] = ..., subject: _Optional[_Union[RunAgentSubject, _Mapping]] = ..., capabilities: _Optional[_Iterable[str]] = ..., stream_progress: _Optional[bool] = ...) -> None: ...
 
 class RunAgentRequester(_message.Message):
     __slots__ = ("actor", "source", "staff_id", "permissions", "all_permissions")
@@ -90,7 +112,7 @@ class RunAgentRequester(_message.Message):
     staff_id: str
     permissions: _containers.RepeatedScalarFieldContainer[str]
     all_permissions: bool
-    def __init__(self, actor: _Optional[str] = ..., source: _Optional[str] = ..., staff_id: _Optional[str] = ..., permissions: _Optional[_Iterable[str]] = ..., all_permissions: bool = ...) -> None: ...
+    def __init__(self, actor: _Optional[str] = ..., source: _Optional[str] = ..., staff_id: _Optional[str] = ..., permissions: _Optional[_Iterable[str]] = ..., all_permissions: _Optional[bool] = ...) -> None: ...
 
 class RunAgentSubject(_message.Message):
     __slots__ = ("patient_id", "note_id", "claim_id", "document_id")

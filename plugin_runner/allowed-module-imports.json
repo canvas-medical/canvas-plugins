@@ -690,6 +690,16 @@
     "FormField",
     "InputType"
   ],
+  "canvas_sdk.effects.communications": [
+    "SendPatientEmail",
+    "SendPatientNotification",
+    "SendPatientText"
+  ],
+  "canvas_sdk.effects.communications.patient_messages": [
+    "SendPatientEmail",
+    "SendPatientNotification",
+    "SendPatientText"
+  ],
   "canvas_sdk.effects.compound_medications": [
     "CompoundMedication"
   ],
@@ -1492,11 +1502,7 @@
     "Interview",
     "InterviewQuestionResponse",
     "InterviewQuestionnaireMap",
-    "InterviewSendEvent",
     "InterviewSkippedQuestion",
-    "InterviewTemplate",
-    "InterviewTemplateQuestionnaireMap",
-    "InterviewVisualFinding",
     "Invoice",
     "InvoiceClaim",
     "LabOrder",
@@ -1678,9 +1684,6 @@
     "StaffPhoto",
     "StaffRole",
     "StopMedicationEvent",
-    "SuspectHCC",
-    "SuspectHCCKind",
-    "SuspectHCCStatus",
     "Task",
     "TaskComment",
     "TaskLabel",
@@ -2222,10 +2225,7 @@
   "canvas_sdk.v1.data.population_health": [
     "Campaign",
     "Intervention",
-    "InterventionPatient",
-    "SuspectHCC",
-    "SuspectHCCKind",
-    "SuspectHCCStatus"
+    "InterventionPatient"
   ],
   "canvas_sdk.v1.data.portal_access_grant": [
     "PortalAccessGrant",
@@ -2297,11 +2297,7 @@
     "InterviewQuerySet",
     "InterviewQuestionResponse",
     "InterviewQuestionnaireMap",
-    "InterviewSendEvent",
     "InterviewSkippedQuestion",
-    "InterviewTemplate",
-    "InterviewTemplateQuestionnaireMap",
-    "InterviewVisualFinding",
     "Question",
     "QuestionEnablementCondition",
     "Questionnaire",

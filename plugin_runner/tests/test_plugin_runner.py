@@ -15,11 +15,14 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from django.core.exceptions import ImproperlyConfigured
 
 import plugin_runner.plugin_runner as plugin_runner_module
 import settings
 from canvas_generated.messages.effects_pb2 import Effect, EffectType
+from canvas_generated.messages.events_pb2 import EventRecipients
 from canvas_generated.messages.plugins_pb2 import (
+    GetEventTypePluginsRequest,
     GetRegisteredEventTypesRequest,
     ReloadPluginRequest,
     ReloadPluginsRequest,
@@ -845,6 +848,58 @@ def test_handle_plugin_event_returns_expected_result(
     assert len(result[0].effects) == 1
     assert result[0].effects[0].type == EffectType.LOG
     assert result[0].effects[0].payload == "Hello, world!"
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_skips_plugins_outside_its_recipients(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event naming recipient plugins reaches no handler of a plugin it does not name."""
+    event = EventRequest(
+        type=EventType.UNKNOWN, recipients=EventRecipients(plugin_names=["another_plugin"])
+    )
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert len(result) == 1
+    assert result[0].success is True
+    assert list(result[0].effects) == []
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_reaches_its_recipient_plugins(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event naming recipient plugins reaches the handlers of the plugins it names."""
+    event = EventRequest(
+        type=EventType.UNKNOWN,
+        recipients=EventRecipients(plugin_names=["another_plugin", "example_plugin"]),
+    )
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert [effect.payload for effect in result[0].effects] == ["Hello, world!"]
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_handle_event_with_an_empty_audience_reaches_no_handler(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """An event whose recipients name no plugins reaches no handler."""
+    event = EventRequest(type=EventType.UNKNOWN, recipients=EventRecipients())
+
+    result = list(plugin_runner.HandleEvent(event, None))
+
+    assert [effect.payload for effect in result[0].effects] == []
 
 
 @pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
@@ -1810,6 +1865,33 @@ def test_get_registered_event_types_returns_loaded_event_types(
     assert response.registry_version == event_registry.snapshot().version
 
 
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_get_event_type_plugins_returns_plugin_names_per_event_type(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    event_registry: EventRegistry,
+    load_test_plugins: None,
+) -> None:
+    """GetEventTypePlugins names the plugins handling each event type, with a ready version."""
+    response = plugin_runner.GetEventTypePlugins(GetEventTypePluginsRequest(), None)
+
+    assert {entry.event_type: list(entry.plugin_names) for entry in response.event_types} == {
+        EventType.Name(EventType.UNKNOWN): ["example_plugin"]
+    }
+    assert response.ready is True
+    assert response.registry_version == event_registry.snapshot().version
+
+
+def test_get_event_type_plugins_not_ready_before_first_load(
+    plugin_runner: PluginRunner, event_registry: EventRegistry
+) -> None:
+    """Before the first route build the runner reports not-ready and names no plugins."""
+    response = plugin_runner.GetEventTypePlugins(GetEventTypePluginsRequest(), None)
+
+    assert response.ready is False
+    assert list(response.event_types) == []
+
+
 def test_get_registered_event_types_not_ready_before_first_load(
     plugin_runner: PluginRunner, event_registry: EventRegistry
 ) -> None:
@@ -1955,6 +2037,76 @@ def test_main_marks_registry_not_ready_before_loading_and_on_shutdown(
     assert observed["stamp_during_load"] == NOT_READY
     assert stamp_path.read_text() == NOT_READY
     assert event_registry.snapshot().ready is False
+
+
+@pytest.mark.parametrize("configured", [False, True])
+@patch("plugin_runner.plugin_runner.reconcile_plugins")
+@patch("plugin_runner.plugin_runner.install_plugins")
+@patch("plugin_runner.plugin_runner.add_PluginRunnerServicer_to_server")
+@patch("plugin_runner.plugin_runner.grpc")
+def test_main_serves_on_the_grpc_socket_when_configured(
+    mock_grpc: MagicMock,
+    _mock_add_servicer: MagicMock,
+    _mock_install: MagicMock,
+    _mock_reconcile: MagicMock,
+    configured: bool,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a socket set, home-app's processes, which run as other users, can connect to it."""
+    grpc_socket = tmp_path / "grpc.sock"
+    monkeypatch.setattr(
+        settings, "PLUGIN_RUNNER_GRPC_SOCKET", str(grpc_socket) if configured else None
+    )
+
+    def bind(address: str) -> int:
+        if address.startswith("unix:"):
+            Path(address.removeprefix("unix:")).touch(mode=0o600)
+        return 1
+
+    mock_server = MagicMock()
+    mock_server.add_insecure_port.side_effect = bind
+    mock_server.wait_for_termination.side_effect = KeyboardInterrupt
+    mock_grpc.server.return_value = mock_server
+
+    main(specified_plugin_paths=[])
+
+    addresses = [call.args[0] for call in mock_server.add_insecure_port.call_args_list]
+    if configured:
+        assert addresses == ["127.0.0.1:50051", f"unix:{grpc_socket}"]
+        assert grpc_socket.stat().st_mode & 0o777 == 0o666
+    else:
+        assert addresses == ["127.0.0.1:50051"]
+
+
+@pytest.mark.parametrize("confined", [False, True])
+@patch("plugin_runner.plugin_runner.reconcile_plugins")
+@patch("plugin_runner.plugin_runner.install_plugins")
+@patch("plugin_runner.plugin_runner.add_PluginRunnerServicer_to_server")
+@patch("plugin_runner.plugin_runner.grpc")
+def test_main_refuses_an_allowlist_without_confinement(
+    mock_grpc: MagicMock,
+    _mock_add_servicer: MagicMock,
+    _mock_install: MagicMock,
+    _mock_reconcile: MagicMock,
+    confined: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A runner started outside the egress launcher does not serve with its egress open."""
+    monkeypatch.setattr(settings, "PLUGIN_RUNNER_EGRESS_ALLOWLIST", "example.com")
+    if confined:
+        monkeypatch.setenv("PLUGIN_RUNNER_EGRESS_CONFINED", "1")
+    else:
+        monkeypatch.delenv("PLUGIN_RUNNER_EGRESS_CONFINED", raising=False)
+    mock_grpc.server.return_value.wait_for_termination.side_effect = KeyboardInterrupt
+
+    if confined:
+        main(specified_plugin_paths=[])
+        mock_grpc.server.return_value.start.assert_called_once()
+    else:
+        with pytest.raises(ImproperlyConfigured, match="python -m plugin_runner.egress"):
+            main(specified_plugin_paths=[])
+        mock_grpc.server.assert_not_called()
 
 
 @pytest.mark.parametrize(

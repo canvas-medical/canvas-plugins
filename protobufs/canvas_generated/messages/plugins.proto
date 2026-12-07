@@ -34,6 +34,22 @@ message GetRegisteredEventTypesResponse {
   bool ready = 3;
 }
 
+message GetEventTypePluginsRequest {}
+
+message EventTypePlugins {
+  string event_type = 1;
+  // names of the plugins with at least one handler for event_type
+  repeated string plugin_names = 2;
+}
+
+message GetEventTypePluginsResponse {
+  // event types with at least one loaded handler, as of registry_version
+  repeated EventTypePlugins event_types = 1;
+  string registry_version = 2;
+  // false while the runner is starting or rebuilding its routes; event_types may then be stale
+  bool ready = 3;
+}
+
 // Agent Development Kit (KOALA-5544)
 //
 // Sent from home-app's `run_agent` Celery task to the plugin-runner to

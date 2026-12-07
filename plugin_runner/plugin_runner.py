@@ -33,6 +33,9 @@ import settings
 from canvas_generated.messages.effects_pb2 import Effect, EffectType
 from canvas_generated.messages.events_pb2 import AgentRunProgress, AgentRunSummary, AgentToolCall
 from canvas_generated.messages.plugins_pb2 import (
+    EventTypePlugins,
+    GetEventTypePluginsRequest,
+    GetEventTypePluginsResponse,
     GetRegisteredEventTypesRequest,
     GetRegisteredEventTypesResponse,
     ReloadPluginRequest,
@@ -89,6 +92,7 @@ from logger import log
 from logger.logger import plugin_context
 from plugin_runner.authentication import token_for_plugin
 from plugin_runner.ddl import generate_plugin_migrations
+from plugin_runner.egress import config as egress_config
 from plugin_runner.event_registry import EventRegistry
 from plugin_runner.exceptions import (
     NamespaceAccessError,
@@ -527,6 +531,9 @@ class PluginRunner(PluginRunnerServicer):
             event_type = event.type
             event_name = event.name
             relevant_plugins = EVENT_HANDLER_MAP[event_name]
+            if request.HasField("recipients"):
+                recipients = set(request.recipients.plugin_names)
+                relevant_plugins = [p for p in relevant_plugins if p.split(":")[0] in recipients]
             relevant_plugin_handlers = []
 
             log.debug(f"Processing {relevant_plugins} for {event_name}")
@@ -1101,6 +1108,21 @@ class PluginRunner(PluginRunnerServicer):
 
         return GetRegisteredEventTypesResponse(
             event_types=sorted(snapshot.event_types),
+            registry_version=snapshot.version,
+            ready=snapshot.ready,
+        )
+
+    def GetEventTypePlugins(
+        self, request: GetEventTypePluginsRequest, context: Any
+    ) -> GetEventTypePluginsResponse:
+        """Return the plugins that have at least one handler for each event type."""
+        snapshot = EVENT_REGISTRY.snapshot()
+
+        return GetEventTypePluginsResponse(
+            event_types=[
+                EventTypePlugins(event_type=event_type, plugin_names=sorted(plugin_names))
+                for event_type, plugin_names in sorted(snapshot.plugin_names.items())
+            ],
             registry_version=snapshot.version,
             ready=snapshot.ready,
         )
@@ -2172,6 +2194,7 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
             "plugin's GraphQL token; with ENV other than production a development key "
             "is used."
         )
+    egress_config.require_confinement()
 
     port = "50051"
 
@@ -2192,6 +2215,10 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
         ),
     )
     server.add_insecure_port("127.0.0.1:" + port)
+    if settings.PLUGIN_RUNNER_GRPC_SOCKET:
+        server.add_insecure_port(f"unix:{settings.PLUGIN_RUNNER_GRPC_SOCKET}")
+        # home-app's processes run as other users, like any local caller of the TCP port.
+        os.chmod(settings.PLUGIN_RUNNER_GRPC_SOCKET, 0o666)
 
     add_PluginRunnerServicer_to_server(PluginRunner(), server)
 
