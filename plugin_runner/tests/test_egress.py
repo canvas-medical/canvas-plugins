@@ -1,10 +1,13 @@
 import asyncio
+import contextlib
+import ctypes
 import gc
 import os
 import platform
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -16,6 +19,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 from urllib.parse import urlsplit
 
+import grpc
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 
@@ -450,6 +454,20 @@ PROBES = textwrap.dedent(
                 return
         raise PermissionError("no descriptor taken")
 
+    def unix_descriptors():
+        # Reading a descriptor's family creates no socket, so the filter does not refuse it.
+        held = []
+        for name in os.listdir("/proc/self/fd"):
+            try:
+                sock = socket.socket(fileno=int(name))
+            except OSError:
+                continue
+            if sock.family == socket.AF_UNIX:
+                held.append(int(name))
+            sock.detach()
+        return held
+
+    print(f"unix descriptors: {unix_descriptors()}")
     attempt("unix stream outside", unix_stream)
     attempt("unix datagram outside", unix_datagram)
     attempt("ptrace PID 1", ptrace_pid1)
@@ -573,6 +591,9 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
     # A Unix socket is a file that crosses network namespaces, so the runner gets none.
     assert outcomes["unix stream outside"] == "blocked PermissionError"
     assert outcomes["unix datagram outside"] == "blocked PermissionError"
+    # The filter refuses creating a Unix socket, not using one, so none may be inherited: PID 1
+    # holds an unconnected datagram one that could send to any path.
+    assert outcomes["unix descriptors"] == "[]"
     outside_stream.settimeout(1)
     outside_datagram.settimeout(1)
     with pytest.raises(OSError):
@@ -601,6 +622,128 @@ def test_confined_command_reaches_only_the_allowlist(socket_dir: Path) -> None:
     assert forward.accept()[0].recv(16) == b"through"
     assert metrics.recv(64) == b"metric:1|c"
     assert 'Proxying refused on filtered domain "www.google.com"' in result.stdout
+
+
+def _require_confinement() -> None:
+    if _can_confine():
+        return
+    if os.getenv("PLUGIN_RUNNER_EGRESS_TEST_REQUIRED"):
+        pytest.fail("needs Linux user namespaces and tinyproxy")
+    pytest.skip("needs Linux user namespaces and tinyproxy")
+
+
+# A gRPC server on the runner's loopback port (`config.RUNNER_PORT`). It starts late, as the
+# runner does while it loads plugins, answers one call, and exits.
+GRPC_RUNNER = textwrap.dedent(
+    """
+    import threading, time
+    from concurrent.futures import ThreadPoolExecutor
+    import grpc
+
+    time.sleep(1)
+    answered = threading.Event()
+
+    def call(request, context):
+        answered.set()
+        return b"runner: " + request
+
+    handler = grpc.method_handlers_generic_handler(
+        "egress.Test", {"Call": grpc.unary_unary_rpc_method_handler(call)}
+    )
+    server = grpc.server(ThreadPoolExecutor(max_workers=2), handlers=[handler])
+    server.add_insecure_port("127.0.0.1:50051")
+    server.start()
+    answered.wait(40)
+    server.stop(grace=5).wait()
+    """
+)
+
+
+def test_home_app_reaches_the_confined_runner_over_grpc_across_a_restart(
+    socket_dir: Path,
+) -> None:
+    """home-app's call waits out the runner's start, and lands again after a relaunch.
+
+    The relaunch finds the socket the first launch left behind, as after a container restart.
+    """
+    _require_confinement()
+    path = socket_dir / "grpc.sock"
+    env = {
+        **os.environ,
+        "PLUGIN_RUNNER_EGRESS_ALLOWLIST": "example.com",
+        "PLUGIN_RUNNER_GRPC_SOCKET": str(path),
+    }
+
+    def call(replies: list[object]) -> None:
+        try:
+            with grpc.insecure_channel(f"unix:{path}") as channel:
+                method = channel.unary_unary("/egress.Test/Call")
+                replies.append(method(b"home-app", timeout=40, wait_for_ready=True))
+        except grpc.RpcError as error:
+            replies.append(error)
+
+    for launch in ("first launch", "relaunch"):
+        replies: list[object] = []
+        # Called before the launcher starts, so the socket is missing or stale at first.
+        caller = threading.Thread(target=call, args=(replies,))
+        caller.start()
+        result = subprocess.run(
+            [sys.executable, "-m", "plugin_runner.egress", "--", sys.executable, "-c", GRPC_RUNNER],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        caller.join(timeout=50)
+
+        assert replies == [b"runner: home-app"], (launch, replies, result.stderr)
+        assert result.returncode == 0, (launch, result.stderr)
+
+
+def _tinyproxies() -> set[int]:
+    pids: set[int] = set()
+    for entry in filter(str.isdigit, os.listdir("/proc")):
+        with contextlib.suppress(OSError):
+            if Path(f"/proc/{entry}/comm").read_text().strip() == "tinyproxy":
+                pids.add(int(entry))
+    return pids
+
+
+def test_launcher_fails_without_running_the_command_when_the_grpc_socket_cannot_be_bound(
+    socket_dir: Path,
+) -> None:
+    """A runner home-app cannot reach looks up while every event fails, so it never starts."""
+    _require_confinement()
+    before = _tinyproxies()
+    env = {
+        **os.environ,
+        "PLUGIN_RUNNER_EGRESS_ALLOWLIST": "example.com",
+        "PLUGIN_RUNNER_GRPC_SOCKET": str(socket_dir / "missing" / "grpc.sock"),
+    }
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "plugin_runner.egress",
+            "--",
+            sys.executable,
+            "-c",
+            "print('runner started')",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "runner started" not in result.stdout
+    assert "FileNotFoundError" in result.stderr
+    # The supervisor stops its proxy on the way out, so nothing is left serving no runner.
+    assert _tinyproxies() <= before
 
 
 def test_launcher_requires_a_command() -> None:
@@ -896,6 +1039,103 @@ def test_forbid_unix_sockets_refuses_an_architecture_it_has_no_numbers_for(
 
     with pytest.raises(RuntimeError, match="riscv64"):
         linux.forbid_unix_sockets()
+
+
+# Seccomp verdicts and the kernel values the cases use (`linux/seccomp.h`, `linux/audit.h`,
+# the x86_64 syscall table, and asm-generic `unistd.h` for aarch64).
+ALLOW = 0x7FFF0000
+EPERM = 0x00050001
+X32_SYSCALL_BIT = 0x40000000
+AF_INET, AF_UNIX, SOCK_STREAM, SOCK_SEQPACKET = 2, 1, 1, 5
+
+FILTER_CASES: dict[str, list[tuple[str, int, int, tuple[int, ...], int]]] = {
+    # (case, architecture, syscall number, arguments, verdict)
+    "x86_64": [
+        ("read", 0xC000003E, 0, (), ALLOW),
+        ("inet socket", 0xC000003E, 41, (AF_INET, SOCK_STREAM), ALLOW),
+        ("stream pair", 0xC000003E, 53, (AF_UNIX, SOCK_STREAM), ALLOW),
+        ("seqpacket pair", 0xC000003E, 53, (AF_UNIX, SOCK_SEQPACKET), EPERM),
+        ("io_uring_setup", 0xC000003E, 425, (), EPERM),
+        ("x32 socket", 0xC000003E, X32_SYSCALL_BIT | 41, (AF_UNIX, SOCK_STREAM), EPERM),
+        ("x32 read", 0xC000003E, X32_SYSCALL_BIT, (), EPERM),
+        ("i386 socketcall", 0x40000003, 102, (), EPERM),
+        ("i386 read", 0x40000003, 3, (), EPERM),
+    ],
+    "aarch64": [
+        ("read", 0xC00000B7, 63, (), ALLOW),
+        ("inet socket", 0xC00000B7, 198, (AF_INET, SOCK_STREAM), ALLOW),
+        ("stream pair", 0xC00000B7, 199, (AF_UNIX, SOCK_STREAM), ALLOW),
+        ("seqpacket pair", 0xC00000B7, 199, (AF_UNIX, SOCK_SEQPACKET), EPERM),
+        ("io_uring_setup", 0xC00000B7, 425, (), EPERM),
+        ("arm32 read", 0x40000028, 3, (), EPERM),
+        # aarch64 has no x32 ABI, so the bit marks no other ABI there.
+        ("number with the x32 bit", 0xC00000B7, X32_SYSCALL_BIT | 63, (), ALLOW),
+    ],
+}
+
+
+def _captured_program(address: int) -> list[tuple[int, int, int, int]]:
+    """Read a `struct sock_fprog` at `address`: a length, then a pointer to 8-byte filters."""
+    length = ctypes.c_ushort.from_address(address).value
+    pointer = ctypes.c_void_p.from_address(address + ctypes.sizeof(ctypes.c_void_p)).value
+    assert pointer
+    raw = ctypes.string_at(pointer, 8 * length)
+    return [struct.unpack_from("=HBBI", raw, 8 * index) for index in range(length)]
+
+
+def _verdict(
+    program: list[tuple[int, int, int, int]], arch: int, nr: int, args: tuple[int, ...]
+) -> int:
+    """Run a classic BPF program over a `struct seccomp_data`, as the kernel does."""
+    data = struct.pack("=iIQ6Q", nr, arch, 0, *args, *[0] * (6 - len(args)))
+    accumulator, pc = 0, 0
+    while True:
+        assert pc < len(program), "the program runs off its end"
+        code, jt, jf, k = program[pc]
+        if code == 0x20:  # BPF_LD | BPF_W | BPF_ABS
+            accumulator = struct.unpack_from("=I", data, k)[0]
+        elif code == 0x54:  # BPF_ALU | BPF_AND | BPF_K
+            accumulator &= k
+        elif code == 0x15:  # BPF_JMP | BPF_JEQ | BPF_K
+            pc += jt if accumulator == k else jf
+        elif code == 0x35:  # BPF_JMP | BPF_JGE | BPF_K
+            pc += jt if accumulator >= k else jf
+        elif code == 0x06:  # BPF_RET | BPF_K
+            return k
+        else:
+            raise AssertionError(f"unknown opcode {code:#x}")
+        pc += 1
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
+def test_seccomp_filter_refuses_other_abis_and_io_uring_on_each_architecture(
+    machine: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each architecture's program, run without installing it, so x86_64's runs on any host.
+
+    Another ABI (x32, i386, arm32) or io_uring would make socket calls the filter never sees.
+    """
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    programs: list[list[tuple[int, int, int, int]]] = []
+
+    def install(name: str, *args: int, what: str) -> None:
+        # prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program)
+        assert (name, args[0], args[1]) == ("prctl", 22, 2)
+        programs.append(_captured_program(args[2]))
+
+    monkeypatch.setattr(linux, "_call", install)
+
+    linux.forbid_unix_sockets()
+
+    [program] = programs
+    assert program[-1][0] == 0x06
+    for index, (code, jt, jf, _) in enumerate(program):
+        if code in (0x15, 0x35):
+            assert index + 1 + max(jt, jf) < len(program), f"jump at {index} leaves the program"
+    verdicts = {
+        case: _verdict(program, arch, nr, args) for case, arch, nr, args, _ in FILTER_CASES[machine]
+    }
+    assert verdicts == {case: verdict for case, *_, verdict in FILTER_CASES[machine]}
 
 
 def test_supervise_requires_tinyproxy(monkeypatch: pytest.MonkeyPatch) -> None:
