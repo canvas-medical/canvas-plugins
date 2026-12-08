@@ -1000,7 +1000,7 @@ def deploy(
     ref: str | None = typer.Option(
         None,
         "--ref",
-        help="Deploy a pushed branch, tag or commit as-is, without pushing.",
+        help="Deploy a pushed branch, tag or full commit SHA as-is, without pushing.",
     ),
     no_push: bool = typer.Option(
         False, "--no-push", help="Deploy the pushed 'main' as-is, without pushing HEAD first."
