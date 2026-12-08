@@ -5,7 +5,12 @@ from canvas_sdk.commands.constants import ApproximateDate
 
 
 class DiagnoseCommand(_BaseCommand):
-    """A class for managing a Diagnose command within a specific note."""
+    """A class for managing a Diagnose command within a specific note.
+
+    Deprecated: use AssessCommand(icd10_code=...), which diagnoses a new condition or reuses the
+    one already on the patient's chart. On an instance that records Diagnose as Assess, this
+    command is saved as an Assess, with no condition set when Canvas doesn't recognize the code.
+    """
 
     class Meta:
         key = "diagnose"
