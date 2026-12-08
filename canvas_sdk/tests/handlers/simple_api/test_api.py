@@ -266,6 +266,172 @@ def test_request_form(
     assert request.form_data() == expected_form_data
 
 
+@pytest.mark.parametrize(
+    argnames="header,expected_content_type,expected_parameters",
+    argvalues=[
+        ("application/json; charset", "application/json", {}),
+        ("application/json; charset=utf-8;", "application/json", {"charset": "utf-8"}),
+        ('multipart/form-data; boundary="abc"', "multipart/form-data", {"boundary": "abc"}),
+        ('text/plain; x="a=b"; y=c', "text/plain", {"x": "a=b", "y": "c"}),
+        ("application/json; Charset=utf-8", "application/json", {"charset": "utf-8"}),
+        ('text/plain; x="a;b"; y=c', "text/plain", {"x": "a;b", "y": "c"}),
+    ],
+    ids=[
+        "parameter without value",
+        "trailing semicolon",
+        "quoted value",
+        "equals in value",
+        "uppercase parameter name",
+        "semicolon in quoted value",
+    ],
+)
+def test_request_content_type_parameters(
+    header: str, expected_content_type: str, expected_parameters: dict[str, str]
+) -> None:
+    """Content-Type parameters without a value are skipped and quoted values are unquoted."""
+    request = Request(
+        make_event(
+            EventType.SIMPLE_API_REQUEST,
+            method="POST",
+            path="/route",
+            headers={"Content-Type": header},
+        ),
+        path_pattern=re.compile("/route"),
+    )
+
+    assert request.content_type == expected_content_type
+    assert request._content_type_parameters == expected_parameters
+
+
+def test_request_content_type_parameter_without_value_is_not_a_server_error() -> None:
+    """A route still answers when the Content-Type carries a parameter with no value."""
+
+    class Route(RouteNoAuth):
+        PATH = "/route"
+
+        def post(self) -> list[Response | Effect]:
+            return [JSONResponse({"content_type": self.request.content_type})]
+
+    effects = handle_request(
+        Route,
+        "POST",
+        path="/route",
+        body=b"{}",
+        headers={"Content-Type": "application/json; charset"},
+    )
+
+    assert json.loads(effects[0].payload)["status_code"] == HTTPStatus.OK
+    assert json_response_body(effects) == {"content_type": "application/json"}
+
+
+def test_request_form_multipart_with_loose_parameters() -> None:
+    """Multipart parsing accepts a quoted boundary and unquoted or valueless disposition parameters."""
+    body = b"--abc\r\nContent-Disposition: form-data; name=part1; flag\r\n\r\nvalue1\r\n--abc--\r\n"
+    request = Request(
+        make_event(
+            EventType.SIMPLE_API_REQUEST,
+            method="POST",
+            path="/route",
+            body=body,
+            headers={"Content-Type": 'multipart/form-data; boundary="abc"'},
+        ),
+        path_pattern=re.compile("/route"),
+    )
+
+    assert request.form_data() == MultiDict(
+        (("part1", StringFormPart(name="part1", value="value1")),)
+    )
+
+
+@pytest.mark.parametrize(
+    argnames="disposition,expected_filename",
+    argvalues=[
+        ('Content-Disposition: form-data; name="file"; filename="a=b.pdf"', "a=b.pdf"),
+        ('Content-Disposition: form-data; name="file"; filename="a;b.pdf"', "a;b.pdf"),
+        ("Content-Disposition: form-data; name=file; filename=report.pdf", "report.pdf"),
+        ('Content-Disposition: form-data; Name="file"; FileName="report.pdf"', "report.pdf"),
+        (
+            "Content-Disposition: form-data; name=\"file\"; filename*=UTF-8''%E2%82%AC.pdf",
+            "\N{EURO SIGN}.pdf",
+        ),
+    ],
+    ids=[
+        "equals in filename",
+        "semicolon in filename",
+        "unquoted values",
+        "uppercase parameter names",
+        "RFC 2231 encoded filename",
+    ],
+)
+def test_request_form_multipart_disposition_parameters(
+    disposition: str, expected_filename: str
+) -> None:
+    """Content-Disposition parameters keep their whole value and match names case-insensitively."""
+    body = (
+        f"--abc\r\n{disposition}\r\nContent-Type: application/pdf\r\n\r\n".encode()
+        + b"data\r\n--abc--\r\n"
+    )
+    request = Request(
+        make_event(
+            EventType.SIMPLE_API_REQUEST,
+            method="POST",
+            path="/route",
+            body=body,
+            headers={"Content-Type": "multipart/form-data; boundary=abc"},
+        ),
+        path_pattern=re.compile("/route"),
+    )
+
+    assert request.form_data() == MultiDict(
+        (
+            (
+                "file",
+                FileFormPart(
+                    name="file",
+                    filename=expected_filename,
+                    content=b"data",
+                    content_type="application/pdf",
+                ),
+            ),
+        )
+    )
+
+
+def test_request_form_multipart_uppercase_boundary_parameter() -> None:
+    """The boundary parameter is found whatever the case of its name."""
+    request = Request(
+        make_event(
+            EventType.SIMPLE_API_REQUEST,
+            method="POST",
+            path="/route",
+            body=b'--abc\r\nContent-Disposition: form-data; name="part1"\r\n\r\nvalue1\r\n--abc--\r\n',
+            headers={"Content-Type": "multipart/form-data; Boundary=abc"},
+        ),
+        path_pattern=re.compile("/route"),
+    )
+
+    assert request.form_data() == MultiDict(
+        (("part1", StringFormPart(name="part1", value="value1")),)
+    )
+
+
+def test_request_form_multipart_without_boundary() -> None:
+    """A multipart request without a boundary is reported as an invalid request body."""
+    request = Request(
+        make_event(
+            EventType.SIMPLE_API_REQUEST,
+            method="POST",
+            path="/route",
+            body=b"",
+            headers={"Content-Type": "multipart/form-data"},
+        ),
+        path_pattern=re.compile("/route"),
+    )
+
+    with pytest.raises(RuntimeError, match="no boundary"):
+        request.form_data()
+
+
 def response_body(effects: Iterable[Effect]) -> bytes:
     """Given a list of effects, find the response object and return the body."""
     for effect in effects:
