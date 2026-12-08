@@ -186,10 +186,9 @@ LISTING: dict[str, Any] = {
         "runs_when": "Note",
         "models": ["claude-sonnet-5"],
     },
-    "pricing": [
-        {"unit": "visit", "price_per_unit": "5.75"},
-        {"unit": "token"},
-    ],
+    "token_based_pricing": True,
+    "token_markup_bps": 1500,
+    "pricing": [{"unit": "visit", "price_per_unit": "5.75"}],
     "vendors": [
         {"name": "Twilio", "relationship": "self_managed", "additional_fees": True},
     ],
@@ -211,6 +210,18 @@ MINIMAL: dict[str, Any] = {
 }
 AGENT: dict[str, Any] = LISTING["agent"]
 VIDEO: dict[str, Any] = {"library": "chart-chat"}
+REPORT: dict[str, Any] = {"unit": "report", "price_per_unit": "0.50"}
+AGENT_LISTING: dict[str, Any] = {**MINIMAL, "kind": "agent", "agent": AGENT}
+TOKEN_PRICED: dict[str, Any] = {
+    **AGENT_LISTING,
+    "token_based_pricing": True,
+    "token_markup_bps": 1500,
+}
+TOKENS_INCLUDED: dict[str, Any] = {
+    **AGENT_LISTING,
+    "token_based_pricing": False,
+    "pricing": [REPORT],
+}
 
 ACCEPTED = {
     "full": LISTING,
@@ -218,8 +229,10 @@ ACCEPTED = {
     "no-keywords": {**MINIMAL, "keywords": []},
     "sub-cent-price": {**MINIMAL, "pricing": [{"unit": "page", "price_per_unit": "0.0025"}]},
     "free-unit": {**MINIMAL, "pricing": [{"unit": "visit", "price_per_unit": "0"}]},
-    "token-markup": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": 1500}]},
-    "token-markup-zero": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": 0}]},
+    "agent-token-priced": TOKEN_PRICED,
+    "agent-token-priced-zero-markup": {**TOKEN_PRICED, "token_markup_bps": 0},
+    "agent-token-priced-with-units": {**TOKEN_PRICED, "pricing": [REPORT]},
+    "agent-tokens-included": TOKENS_INCLUDED,
     "canvas-managed-vendor": {
         **MINIMAL,
         "vendors": [{"name": "Nabla", "relationship": "canvas_managed", "additional_fees": False}],
@@ -308,14 +321,25 @@ REFUSED = {
         **MINIMAL,
         "pricing": [{"unit": f"unit {n}", "price_per_unit": "1"} for n in range(11)],
     },
-    "token-with-price": {**MINIMAL, "pricing": [{"unit": "token", "price_per_unit": "0.01"}]},
+    "token-line": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": 1500}]},
+    "token-unit-with-price": {
+        **MINIMAL,
+        "pricing": [{"unit": " Tokens ", "price_per_unit": "0.01"}],
+    },
     "markup-on-unit": {**MINIMAL, "pricing": [{**VISIT, "markup_bps": 1500}]},
-    "markup-too-high": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": 10_001}]},
-    "markup-negative": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": -1}]},
-    "markup-string": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": "1500"}]},
-    "markup-boolean": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": True}]},
-    "markup-null": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": None}]},
-    "markup-float": {**MINIMAL, "pricing": [{"unit": "token", "markup_bps": 1500.0}]},
+    "agent-without-token-pricing": AGENT_LISTING,
+    "plugin-with-token-pricing": {**MINIMAL, "token_based_pricing": False},
+    "plugin-with-markup": {**MINIMAL, "token_markup_bps": 1500},
+    "token-priced-without-markup": {**AGENT_LISTING, "token_based_pricing": True},
+    "tokens-included-with-markup": {**TOKENS_INCLUDED, "token_markup_bps": 1500},
+    "tokens-included-without-pricing": {**AGENT_LISTING, "token_based_pricing": False},
+    "token-pricing-not-boolean": {**TOKEN_PRICED, "token_based_pricing": "yes"},
+    "markup-too-high": {**TOKEN_PRICED, "token_markup_bps": 10_001},
+    "markup-negative": {**TOKEN_PRICED, "token_markup_bps": -1},
+    "markup-string": {**TOKEN_PRICED, "token_markup_bps": "1500"},
+    "markup-boolean": {**TOKEN_PRICED, "token_markup_bps": True},
+    "markup-null": {**TOKEN_PRICED, "token_markup_bps": None},
+    "markup-float": {**TOKEN_PRICED, "token_markup_bps": 1500.0},
     "empty-vendors": {**MINIMAL, "vendors": []},
     "null-vendors": {**MINIMAL, "vendors": None},
     "vendor-unknown-relationship": {**MINIMAL, "vendors": [{**VENDOR, "relationship": "partner"}]},
@@ -353,6 +377,20 @@ def test_manifest_rejects_malformed_catalog_listing(
     handler_manifest_example["catalog"] = catalog
     with pytest.raises(ValidationError):
         validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(
+    "line", [{"unit": "token", "markup_bps": 1500}, {"unit": " Tokens ", "price_per_unit": "0.01"}]
+)
+def test_manifest_refuses_a_token_pricing_line_with_a_sentence_naming_the_flags(
+    handler_manifest_example: dict, line: dict
+) -> None:
+    """A `token` pricing line gets a sentence naming token_based_pricing and token_markup_bps."""
+    handler_manifest_example["catalog"] = {**MINIMAL, "pricing": [line]}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert "token_based_pricing" in error.value.message
+    assert "token_markup_bps" in error.value.message
 
 
 @pytest.mark.parametrize(

@@ -18,7 +18,7 @@ def _lookup(name: str) -> str:
 
 
 def _refuse_repeated_names(catalog: object) -> None:
-    """Refuse a catalog block naming a pricing unit or vendor twice, or a fractional markup.
+    """Refuse a catalog block naming a pricing unit or vendor twice, or a fractional token markup.
 
     JSON Schema compares whole items, so it cannot see `Visit` and `visit` as one unit, and
     its integer takes `1500.0`; Canvas Platform refuses the push, so validation refuses it first.
@@ -33,10 +33,9 @@ def _refuse_repeated_names(catalog: object) -> None:
         ]
         if len(set(names)) != len(names):
             raise ValidationError(f"catalog {key} names a {what} twice.")
-    for item in catalog.get("pricing") or []:
-        # JSON Schema's integer takes 1500.0; Canvas Platform takes only a whole int.
-        if isinstance(item, dict) and isinstance(item.get("markup_bps"), float):
-            raise ValidationError("markup_bps is a whole number such as 1500, not 1500.0.")
+    # JSON Schema's integer takes 1500.0; Canvas Platform takes only a whole int.
+    if isinstance(catalog.get("token_markup_bps"), float):
+        raise ValidationError("token_markup_bps is a whole number such as 1500, not 1500.0.")
 
 
 def normalized_version(version: str) -> str | None:
@@ -146,6 +145,17 @@ def validate_manifest_file(manifest_json: dict) -> None:
             raise ValidationError(
                 "catalog video is named by its slug in the Canvas video library, as "
                 '{"library": "chart-chat"}, and the library holds its poster.'
+            )
+        if (
+            len(error.path) >= 3
+            and list(error.path)[:2] == ["catalog", "pricing"]
+            and error.validator == "not"
+        ):
+            raise ValidationError(
+                "catalog pricing lists what a customer pays per unit, and tokens are not a unit. "
+                'Declare how an agent\'s tokens bill with "token_based_pricing": true and '
+                '"token_markup_bps", or "token_based_pricing": false to include them in a '
+                "priced unit."
             )
         if error.path and len(error.path) and error.path[0] == "tags":
             if error.validator == "enum":
