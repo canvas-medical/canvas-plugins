@@ -1,6 +1,7 @@
 from typing import cast
 
 from django.db.models.expressions import Subquery
+from pydantic import Field
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.commands.commands.prescribe import PrescribeCommand
@@ -12,6 +13,9 @@ class RefillCommand(PrescribeCommand):
 
     class Meta:
         key = "refill"
+
+    # A refill names a medication already on the patient's chart by its FDB code.
+    fdb_code: str | None = Field(default=None, json_schema_extra={"commands_api_name": "prescribe"})
 
     def _get_error_details(self, method: str) -> list[InitErrorDetails]:
         errors = super()._get_error_details(method)
