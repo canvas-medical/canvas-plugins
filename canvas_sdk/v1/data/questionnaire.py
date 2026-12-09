@@ -33,6 +33,18 @@ class QuestionnaireUseCase(models.TextChoices):
     STRUCTURED_ASSESSMENT = "SA", "Structured Assessment"
 
 
+class QuestionnaireSource(models.TextChoices):
+    """How a questionnaire was created."""
+
+    PLUGIN_YAML = "plugin_yaml", "Plugin manifest YAML"
+    SDK_EFFECT = "sdk_effect", "SDK CreateQuestionnaire effect"
+    QUESTIONNAIRE_BUILDER = "questionnaire_builder", "Questionnaire Builder"
+    GOOGLE_SHEET = "google_sheet", "Google Sheet loader"
+    PROMOTION = "promotion", "Configuration promotion"
+    CANVAS_INTERNAL = "canvas_internal", "Canvas internal"
+    UNKNOWN = "unknown", "Unknown"
+
+
 class ResponseOptionSet(TimestampedModel):
     """ResponseOptionSet."""
 
@@ -137,6 +149,7 @@ class Questionnaire(TimestampedModel, IdentifiableModel):
     use_in_shx = models.BooleanField()
     carry_forward = models.TextField()
     plugin_name = models.CharField(max_length=256)
+    source = models.CharField(max_length=32, choices=QuestionnaireSource.choices)
 
 
 class QuestionnaireQuestionMap(TimestampedModel):
@@ -317,6 +330,7 @@ class QuestionnaireResult(TimestampedModel):
 __exports__ = (
     "QuestionnaireStatus",
     "QuestionnaireUseCase",
+    "QuestionnaireSource",
     "QuestionnaireItemGroup",
     "QuestionnaireResult",
     "QuestionnaireResultQuerySet",
