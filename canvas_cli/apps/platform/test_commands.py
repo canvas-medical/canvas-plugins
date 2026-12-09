@@ -4884,6 +4884,7 @@ def test_deploy_plugins_by_name_targets_the_only_instance_the_person_can_deploy_
     ("value", "expected"),
     [
         ("acme/kit", "names no version"),
+        ("acme/kit", "or add --ref to deploy a pushed branch, tag or commit"),
         ("acme/kit@~=2.0", "is not an exact version"),
         ("acme/kit@>=2.0", "is not an exact version"),
         ("acme/kit@==2.0.0", "is not an exact version"),
@@ -5027,6 +5028,19 @@ def test_deploy_plugins_at_an_empty_ref_is_refused(
     assert result.exit_code == 2
     assert "--ref is empty" in " ".join(result.output.split())
     assert not requests_mock.called
+
+
+@patch("subprocess.run")
+def test_deploy_a_folder_at_an_empty_ref_is_refused(
+    mock_run: Mock, requests_mock: requests_mock_module.Mocker, package: Path, signed_in: None
+) -> None:
+    """A plugin folder with an empty --ref is refused rather than deployed at 'main'."""
+    result = runner.invoke(app, ["deploy", str(package), "--ref", "", "--instance", "acme-staging"])
+
+    assert result.exit_code == 2
+    assert "--ref is empty" in " ".join(result.output.split())
+    assert not requests_mock.called
+    mock_run.assert_not_called()
 
 
 def test_deploy_plugins_at_a_ref_send_the_whole_commit_and_print_it_shortened(

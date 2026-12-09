@@ -948,8 +948,11 @@ def _parse_plugin_name(value: str, spec: str, *, form: str, example: str) -> dic
     Returns:
         dict[str, str]: ``name``, plus ``publisher`` when one is written.
     """
+    publisher: str
+    slash: str
+    name: str
     publisher, slash, name = spec.rpartition("/")
-    valid_name = PLUGIN_NAME_PATTERN.match(name) and len(name) <= PLUGIN_NAME_MAX_LENGTH
+    valid_name: bool = bool(PLUGIN_NAME_PATTERN.match(name)) and len(name) <= PLUGIN_NAME_MAX_LENGTH
     if not valid_name or (slash and (not publisher or "/" in publisher)):
         raise typer.BadParameter(
             f"--plugin '{value}' does not name a plugin. Write {form}, such as {example}, "
@@ -961,7 +964,7 @@ def _parse_plugin_name(value: str, spec: str, *, form: str, example: str) -> dic
 
 def _parse_ref_plugin(value: str, ref: str) -> dict[str, str]:
     """The deployment entry for one ``--plugin [<publisher>/]<name>`` deployed at ``--ref``."""
-    form = "[<publisher>/]<name> with --ref"
+    form: str = "[<publisher>/]<name> with --ref"
     if "@" in value:
         raise typer.BadParameter(
             f"--plugin '{value}' names a version, but --ref deploys every --plugin at that ref. "
@@ -979,7 +982,7 @@ def _parse_released_plugin(value: str) -> dict[str, str]:
             f"--plugin '{value}' names no version. Write [<publisher>/]<name>@<version>, "
             f"such as {_PLUGIN_EXAMPLE}, or add --ref to deploy a pushed branch, tag or commit."
         )
-    entry = _parse_plugin_name(
+    entry: dict[str, str] = _parse_plugin_name(
         value, spec, form="[<publisher>/]<name>@<version>", example=_PLUGIN_EXAMPLE
     )
     normalized = normalized_version(version)
@@ -1008,11 +1011,6 @@ def _deploy_named(
             version each ``--plugin`` names.
         assume_yes (bool): Whether ``--yes`` was passed.
     """
-    if ref is not None and not ref.strip():
-        raise typer.BadParameter(
-            "--ref is empty. Name the pushed branch, tag or commit every --plugin deploys at, "
-            "such as --ref main."
-        )
     entries: list[dict[str, str]] = [
         _parse_released_plugin(value) if ref is None else _parse_ref_plugin(value, ref)
         for value in plugins
@@ -1158,6 +1156,10 @@ def deploy(
     refusal and, at a terminal, for one plugin and without --yes, asks whether to
     deploy them together.
     """
+    if ref is not None and not ref.strip():
+        raise typer.BadParameter(
+            "--ref is empty. Name the pushed branch, tag or commit to deploy, such as --ref main."
+        )
     if plugin:
         given = [
             option
