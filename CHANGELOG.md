@@ -1,6 +1,27 @@
 # CHANGELOG
 
 
+## v1.34.0 (2026-12-09)
+
+### Bug Fixes
+
+- Let the database pool drain after a burst instead of holding its peak for psycopg_pool's 600
+  seconds ([#2077](https://github.com/canvas-medical/canvas-plugins/pull/2077),
+  [`e4388b6`](https://github.com/canvas-medical/canvas-plugins/commit/e4388b61eda1477e3630afe941ff9db4b7337155))
+
+- **cli**: Choose between publishers sharing a plugin name with --instance (KOALA-8647)
+  ([#2035](https://github.com/canvas-medical/canvas-plugins/pull/2035),
+  [`aa59939`](https://github.com/canvas-medical/canvas-plugins/commit/aa59939e9e066e456adb5c5b58be2a348aa230d7))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+- **cli**: Declare an agent's token pricing with token_based_pricing and token_markup_bps
+  ([#2066](https://github.com/canvas-medical/canvas-plugins/pull/2066),
+  [`735135a`](https://github.com/canvas-medical/canvas-plugins/commit/735135a6ebd6845c62562a3601a345cccbef7703))
+
+
 ## v1.33.0 (2026-12-07)
 
 ### Continuous Integration
