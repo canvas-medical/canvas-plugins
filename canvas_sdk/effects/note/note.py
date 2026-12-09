@@ -433,7 +433,7 @@ class Note(NoteOrAppointmentABC):
         if self.note_type_id:
             note_type_category = (
                 NoteType.objects.values_list("category", flat=True)
-                .filter(id=self.note_type_id)
+                .filter(id=self.note_type_id, deprecated_at__isnull=True)
                 .first()
             )
 

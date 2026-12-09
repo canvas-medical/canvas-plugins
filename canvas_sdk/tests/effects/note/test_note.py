@@ -6,7 +6,6 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
-from django.db import connection, models
 from django.utils import timezone
 from pydantic_core import ValidationError
 
@@ -977,26 +976,6 @@ def test_note_update_refuses_another_version_of_the_current_note_type() -> None:
     assert _note_type_change_errors(note, other_version) == ["The note already has that note type."]
 
 
-@pytest.fixture
-def note_type_versions_share_an_id() -> Generator[None]:
-    """Let note type versions share an id, as every version of a type does in Canvas.
-
-    The test database keeps ids unique, so this lifts that for one test.
-    """
-    unique_id = NoteType._meta.get_field("id")
-    shared_id: models.UUIDField = models.UUIDField(editable=False)
-    shared_id.set_attributes_from_name("id")
-    shared_id.model = NoteType
-    with connection.schema_editor() as editor:
-        editor.alter_field(NoteType, unique_id, shared_id)
-    try:
-        yield
-    finally:
-        NoteType.objects.filter(deprecated_at__isnull=False).delete()
-        with connection.schema_editor() as editor:
-            editor.alter_field(NoteType, shared_id, unique_id)
-
-
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.usefixtures("note_type_versions_share_an_id")
 def test_note_update_reads_the_current_version_of_the_new_note_type() -> None:
@@ -1017,3 +996,31 @@ def test_note_update_reads_the_current_version_of_the_new_note_type() -> None:
     effect = Note(instance_id=str(note.id), note_type_id=str(type_id)).update()
 
     assert effect.type == EffectType.UPDATE_NOTE
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("note_type_versions_share_an_id")
+def test_note_create_reads_the_current_version_of_the_note_type() -> None:
+    """The note type category is read from the type's current version."""
+    type_id = uuid4()
+    NoteTypeFactory.create(
+        id=type_id,
+        unique_identifier=type_id,
+        category=NoteTypeCategories.APPOINTMENT,
+        deprecated_at=timezone.now(),
+    )
+    NoteTypeFactory.create(
+        id=type_id, unique_identifier=type_id, category=NoteTypeCategories.ENCOUNTER
+    )
+    note = NoteFactory.create()
+    assert note.patient and note.location and note.provider
+
+    effect = Note(
+        note_type_id=str(type_id),
+        datetime_of_service=datetime.datetime.now(),
+        patient_id=str(note.patient.id),
+        practice_location_id=str(note.location.id),
+        provider_id=str(note.provider.id),
+    ).create()
+
+    assert effect.type == EffectType.CREATE_NOTE

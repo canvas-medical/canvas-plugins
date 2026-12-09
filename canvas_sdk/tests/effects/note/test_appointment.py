@@ -752,6 +752,29 @@ def test_appointment_update_allows_new_note_type_before_check_in() -> None:
     assert effect.type == EffectType.UPDATE_APPOINTMENT
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("note_type_versions_share_an_id")
+def test_appointment_update_reads_the_current_version_of_the_note_type() -> None:
+    """The appointment note type is read from the type's current version."""
+    appointment = _appointment_of_type(NoteTypeCategories.APPOINTMENT, NoteStates.BOOKED)
+    type_id = uuid4()
+    NoteTypeFactory.create(
+        id=type_id,
+        unique_identifier=type_id,
+        category=NoteTypeCategories.ENCOUNTER,
+        deprecated_at=timezone.now(),
+    )
+    NoteTypeFactory.create(
+        id=type_id, unique_identifier=type_id, category=NoteTypeCategories.ENCOUNTER
+    )
+
+    effect = Appointment(
+        instance_id=str(appointment.id), appointment_note_type_id=str(type_id)
+    ).update()
+
+    assert effect.type == EffectType.UPDATE_APPOINTMENT
+
+
 def test_appointment_reschedule_with_multiple_fields(
     mock_db_queries: dict[str, MagicMock],
 ) -> None:
