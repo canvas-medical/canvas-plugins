@@ -263,8 +263,9 @@ class Note(NoteOrAppointmentABC):
             )
             .first()
         )
+        # Every version of a note type shares its id; only the current one is undeprecated.
         new_type = (
-            NoteType.objects.filter(id=note_type_id)
+            NoteType.objects.filter(id=note_type_id, deprecated_at__isnull=True)
             .values_list("category", "unique_identifier", "is_active", "is_scheduleable")
             .first()
         )

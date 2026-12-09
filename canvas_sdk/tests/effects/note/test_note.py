@@ -6,6 +6,8 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from django.db import connection, models
+from django.utils import timezone
 from pydantic_core import ValidationError
 
 from canvas_generated.messages.effects_pb2 import EffectType
@@ -973,3 +975,45 @@ def test_note_update_refuses_another_version_of_the_current_note_type() -> None:
     )
 
     assert _note_type_change_errors(note, other_version) == ["The note already has that note type."]
+
+
+@pytest.fixture
+def note_type_versions_share_an_id() -> Generator[None]:
+    """Let note type versions share an id, as every version of a type does in Canvas.
+
+    The test database keeps ids unique, so this lifts that for one test.
+    """
+    unique_id = NoteType._meta.get_field("id")
+    shared_id: models.UUIDField = models.UUIDField(editable=False)
+    shared_id.set_attributes_from_name("id")
+    shared_id.model = NoteType
+    with connection.schema_editor() as editor:
+        editor.alter_field(NoteType, unique_id, shared_id)
+    try:
+        yield
+    finally:
+        NoteType.objects.filter(deprecated_at__isnull=False).delete()
+        with connection.schema_editor() as editor:
+            editor.alter_field(NoteType, shared_id, unique_id)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("note_type_versions_share_an_id")
+def test_note_update_reads_the_current_version_of_the_new_note_type() -> None:
+    """An edited note type is checked against its current version, not a deprecated one."""
+    note = _note_in_state(NoteStates.NEW)
+    type_id = uuid4()
+    NoteTypeFactory.create(
+        id=type_id,
+        unique_identifier=type_id,
+        category=NoteTypeCategories.ENCOUNTER,
+        is_active=False,
+        deprecated_at=timezone.now(),
+    )
+    NoteTypeFactory.create(
+        id=type_id, unique_identifier=type_id, category=NoteTypeCategories.ENCOUNTER
+    )
+
+    effect = Note(instance_id=str(note.id), note_type_id=str(type_id)).update()
+
+    assert effect.type == EffectType.UPDATE_NOTE
