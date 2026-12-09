@@ -568,10 +568,22 @@ def _report(deployment: dict[str, Any] | None, deployment_id: str, *, what: str)
     raise typer.Exit(1)
 
 
+def _short_ref(ref: str) -> str:
+    """A ref as printed: a full commit sha shortened to 12 characters, a branch or tag whole.
+
+    Args:
+        ref (str): The branch, tag or commit.
+
+    Returns:
+        str: The ref to print.
+    """
+    return ref[:12] if re.fullmatch(r"[0-9a-f]{40}", ref) else ref
+
+
 def _describe(entry: dict[str, str]) -> str:
     """One deploy entry as ``[<publisher>/]<name>@<version or ref>``."""
     publisher = f"{entry['publisher']}/" if entry.get("publisher") else ""
-    at = entry["version"] if "version" in entry else entry["ref"][:12]
+    at = entry["version"] if "version" in entry else _short_ref(entry["ref"])
     return f"{publisher}{entry['name']}@{at}"
 
 
@@ -1257,7 +1269,7 @@ def deploy(
     else:
         deploy_ref = ref or "main"
 
-    print(f"Deploying {name}@{deploy_ref[:12]} to {', '.join(targets)}…")
+    print(f"Deploying {name}@{_short_ref(deploy_ref)} to {', '.join(targets)}…")
     _dispatch(
         client,
         "deploy",

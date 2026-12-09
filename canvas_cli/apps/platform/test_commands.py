@@ -5073,6 +5073,43 @@ def test_deploy_plugins_at_a_ref_send_the_whole_commit_and_print_it_shortened(
     assert sha not in result.output
 
 
+def test_deploy_plugins_at_a_branch_ref_print_the_whole_branch_name(
+    api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """Only a commit shortens in the printed lines; a branch or tag name prints whole."""
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "intake",
+            "--ref",
+            "release/2026-12-09",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Deploying intake@release/2026-12-09 to acme-staging…" in result.output
+    assert "Deploy of intake@release/2026-12-09 succeeded." in result.output
+
+
+def test_deploy_a_folder_at_a_branch_ref_prints_the_whole_branch_name(
+    api: requests_mock_module.Mocker, tmp_path: Path, signed_in: None
+) -> None:
+    """A folder deployed at a branch --ref names the whole branch in its Deploying line."""
+    package = _plain_package(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["deploy", str(package), "--ref", "release/2026-12-09", "--instance", "acme-staging"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Deploying intake@release/2026-12-09 to acme-staging…" in result.output
+
+
 def test_deploy_plugins_at_a_ref_refuses_the_whole_batch_for_one_entry_naming_a_version(
     requests_mock: requests_mock_module.Mocker, signed_in: None
 ) -> None:
