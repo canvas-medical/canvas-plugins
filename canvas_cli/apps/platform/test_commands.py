@@ -2887,6 +2887,55 @@ def test_config_set_on_a_managed_plugin_stores_values_then_configures(
     }
 
 
+def test_config_set_with_no_deploy_stores_values_and_starts_no_deployment(
+    requests_mock: requests_mock_module.Mocker, managed_plugin: None
+) -> None:
+    """--no-deploy stores each value on every target and starts no configure deployment."""
+    for slug in ("acme-staging", "acme-prod"):
+        requests_mock.put(f"{API}/instances/{slug}/plugins/{NAME}/variables/API_URL", json={})
+
+    result = runner.invoke(
+        app,
+        [
+            "config",
+            "set",
+            NAME,
+            "API_URL=https://api.acme.example",
+            "--instance",
+            "acme-staging",
+            "--instance",
+            "acme-prod",
+            "--no-deploy",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    puts = [r for r in requests_mock.request_history if r.method == "PUT"]
+    assert [r.path.split("/")[4] for r in puts] == ["acme-staging", "acme-prod"]
+    assert [r.json() for r in puts] == [{"value": "https://api.acme.example"}] * 2
+    assert not _requests_to(requests_mock, "POST", "/deployments")
+    output = " ".join(result.output.split())
+    assert f"Stored 1 value(s) for {NAME} on acme-staging, acme-prod." in output
+    assert f"They apply on {NAME}'s next deploy." in output
+
+
+@patch("canvas_cli.apps.platform.commands.instance_plugin.update")
+def test_config_set_with_no_deploy_is_refused_for_a_plugin_written_to_the_instance(
+    mock_update: Mock, requests_mock: requests_mock_module.Mocker
+) -> None:
+    """Signed out, values go straight to the instance, so --no-deploy is refused and nothing is
+    written.
+    """
+    result = runner.invoke(app, ["config", "set", NAME, "A=1", "--instance", "one", "--no-deploy"])
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert "--no-deploy" in output
+    assert "not managed by Canvas Platform" in output
+    mock_update.assert_not_called()
+    assert not requests_mock.called
+
+
 def test_config_unset_on_a_managed_plugin_clears_values_then_configures(
     requests_mock: requests_mock_module.Mocker, managed_plugin: None
 ) -> None:
@@ -4796,7 +4845,6 @@ def test_deploy_plugins_by_name_refuses_what_is_not_a_name_and_exact_version(
     ("extra", "named"),
     [
         (["PLUGIN_DIR"], "a plugin folder"),
-        (["--ref", "v1.2.0"], "--ref"),
         (["--no-push"], "--no-push"),
         (["--push-only"], "--push-only"),
         (["--snapshot"], "--snapshot"),
@@ -4817,8 +4865,85 @@ def test_deploy_plugins_by_name_refuses_the_options_that_push_or_name_a_folder(
 
     assert result.exit_code == 2
     output = " ".join(result.output.split())
-    assert "--plugin deploys released versions without pushing" in output
+    assert "--plugin deploys what Canvas Platform already holds, without pushing" in output
     assert named in output
+    assert not requests_mock.called
+
+
+@patch("subprocess.run")
+def test_deploy_plugins_at_a_ref_sends_one_deployment_of_each_at_that_ref(
+    mock_run: Mock, api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """With --ref, every --plugin goes out at that ref in one deployment, carrying its
+    publisher only when one is written, and nothing is pushed.
+    """
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "canvas-medical/scribe",
+            "--plugin",
+            "intake",
+            "--ref",
+            "main",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    dispatched = _requests_to(api, "POST", "/deployments")
+    assert len(dispatched) == 1
+    assert dispatched[0].json() == {
+        "action": "deploy",
+        "plugins": [
+            {"name": "scribe", "publisher": "canvas-medical", "ref": "main"},
+            {"name": "intake", "ref": "main"},
+        ],
+        "instances": ["acme-staging"],
+    }
+    assert "Deploying canvas-medical/scribe@main, intake@main to acme-staging…" in result.output
+    assert "Deploy of canvas-medical/scribe@main, intake@main succeeded." in result.output
+    assert not _requests_to(api, "POST", "/orgs/acme/plugins")
+    mock_run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("acme/kit@1.2.0", "names a version, but --ref deploys every --plugin at that ref"),
+        ("acme/Kit", "does not name a plugin"),
+        ("acme/team/kit", "does not name a plugin"),
+    ],
+)
+def test_deploy_plugins_at_a_ref_refuses_what_is_not_a_bare_name(
+    value: str, expected: str, requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """With --ref, a --plugin naming a version or a malformed name is refused before platform
+    is called.
+    """
+    result = runner.invoke(
+        app, ["deploy", "--plugin", value, "--ref", "main", "--instance", "acme-staging"]
+    )
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert expected in output
+    assert "[<publisher>/]<name> with --ref" in output
+    assert not requests_mock.called
+
+
+def test_deploy_plugins_at_a_ref_refuses_a_plugin_folder(
+    requests_mock: requests_mock_module.Mocker, package: Path, signed_in: None
+) -> None:
+    """A plugin folder beside --plugin and --ref is refused, as it is without --ref."""
+    result = runner.invoke(app, ["deploy", str(package), "--plugin", "acme/kit", "--ref", "main"])
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert "--plugin deploys what Canvas Platform already holds" in output
+    assert "a plugin folder" in output
     assert not requests_mock.called
 
 
