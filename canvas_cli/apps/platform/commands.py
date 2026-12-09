@@ -1051,8 +1051,9 @@ def deploy(
         [],
         "--plugin",
         help=(
-            "Deploy this released plugin, written [<publisher>/]<name>@<version> with an exact "
-            "version, without a plugin folder or a push (repeatable). With --ref, write "
+            "Deploy a plugin already on Canvas Platform, written [<publisher>/]<name>@<version> "
+            "for a released version, with an exact version, without a plugin folder or a push "
+            "(repeatable). With --ref, write "
             "[<publisher>/]<name> and every --plugin deploys at that ref. Every --plugin goes "
             "out in one deployment."
         ),
