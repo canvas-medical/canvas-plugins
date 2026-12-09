@@ -148,6 +148,23 @@ PLUGIN_RUNNER_DATABASE_POOL_MAX = database_pool_max(
     orphaned_runs=PLUGIN_RUNNER_MAX_ORPHANED_AGENT_RUNS,
 )
 
+
+def database_pool_max_idle(requested: str | None) -> int:
+    """Seconds between the pool's checks to close an idle connection; at least 1, defaulting to 10.
+
+    Each check closes at most one connection above min_size, and only when the pool never ran
+    out during the interval, so this sets how fast the pool drains back after a burst. Left
+    unset, psycopg_pool waits 600 seconds and the pool holds its peak for hours, each
+    connection a database backend using memory. 0 would reschedule the check with no delay
+    and spin a thread.
+    """
+    return max(1, int(requested)) if requested else 10
+
+
+PLUGIN_RUNNER_DATABASE_POOL_MAX_IDLE = database_pool_max_idle(
+    os.getenv("PLUGIN_RUNNER_DATABASE_POOL_MAX_IDLE")
+)
+
 if CANVAS_SDK_DB_BACKEND == "postgres":
     db_config: dict[str, Any] = {
         "ENGINE": "django.db.backends.postgresql",
@@ -156,6 +173,7 @@ if CANVAS_SDK_DB_BACKEND == "postgres":
             "pool": {
                 "min_size": 2,
                 "max_size": PLUGIN_RUNNER_DATABASE_POOL_MAX,
+                "max_idle": PLUGIN_RUNNER_DATABASE_POOL_MAX_IDLE,
             }
         },
     }
