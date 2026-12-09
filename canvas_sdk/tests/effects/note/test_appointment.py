@@ -47,6 +47,8 @@ def mock_db_queries() -> Generator[dict[str, MagicMock]]:
             NoteStates.BOOKED,
         )
         mock_appointment.filter.return_value.order_by.return_value.values_list.return_value.first.return_value = CURRENT_APPOINTMENT_ID
+        # No appointment note-type lookup on update; the checked-in tests use the database.
+        mock_appointment.filter.return_value.values.return_value.first.return_value = None
 
         # Note type default behavior
         mock_note_type.values_list.return_value.filter.return_value.get.return_value = (
@@ -691,6 +693,60 @@ def test_appointment_update_allows_note_that_is_no_longer_an_appointment_note() 
 
     effect = Appointment(
         instance_id=str(appointment.id), meeting_link="https://new-link.com"
+    ).update()
+
+    assert effect.type == EffectType.UPDATE_APPOINTMENT
+
+
+def _appointment_of_type(category: NoteTypeCategories, state: NoteStates) -> AppointmentDataModel:
+    """An appointment of a scheduleable encounter type whose note is ``category`` in ``state``."""
+    appointment = _appointment_with_note(category, state)
+    appointment.note_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
+    appointment.save()
+    return appointment
+
+
+@pytest.mark.django_db
+def test_appointment_update_refuses_new_note_type_after_check_in() -> None:
+    """A checked-in appointment changes its note type through Note.update()."""
+    appointment = _appointment_of_type(NoteTypeCategories.ENCOUNTER, NoteStates.CONVERTED)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
+
+    with pytest.raises(ValidationError) as exc_info:
+        Appointment(
+            instance_id=str(appointment.id), appointment_note_type_id=str(new_type.id)
+        ).update()
+
+    assert [e["msg"] for e in exc_info.value.errors()] == [
+        (
+            "Cannot change the note type of a checked-in appointment; use Note.update() "
+            "with note_type_id instead."
+        )
+    ]
+
+
+@pytest.mark.django_db
+def test_appointment_update_allows_current_note_type_after_check_in() -> None:
+    """Resending the appointment's current note type after check-in passes."""
+    appointment = _appointment_of_type(NoteTypeCategories.ENCOUNTER, NoteStates.CONVERTED)
+    assert appointment.note_type is not None
+
+    effect = Appointment(
+        instance_id=str(appointment.id),
+        appointment_note_type_id=str(appointment.note_type.id),
+    ).update()
+
+    assert effect.type == EffectType.UPDATE_APPOINTMENT
+
+
+@pytest.mark.django_db
+def test_appointment_update_allows_new_note_type_before_check_in() -> None:
+    """A booked appointment can change its note type."""
+    appointment = _appointment_of_type(NoteTypeCategories.APPOINTMENT, NoteStates.BOOKED)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
+
+    effect = Appointment(
+        instance_id=str(appointment.id), appointment_note_type_id=str(new_type.id)
     ).update()
 
     assert effect.type == EffectType.UPDATE_APPOINTMENT

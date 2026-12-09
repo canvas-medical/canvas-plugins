@@ -464,6 +464,26 @@ class NoteActionEvent(BaseActionEvent):
     note = models.ForeignKey("v1.Note", on_delete=models.CASCADE, related_name="action_events")
 
 
+class NoteTypeChange(TimestampedModel, IdentifiableModel):
+    """A change of a note's type, made by a user or by a plugin."""
+
+    class Meta:
+        db_table = "canvas_sdk_data_api_notetypechange_001"
+
+    note = models.ForeignKey(
+        "v1.Note", on_delete=models.DO_NOTHING, related_name="note_type_changes"
+    )
+    from_note_type_version = models.ForeignKey(
+        "v1.NoteType", on_delete=models.DO_NOTHING, related_name="+"
+    )
+    to_note_type_version = models.ForeignKey(
+        "v1.NoteType", on_delete=models.DO_NOTHING, related_name="+"
+    )
+    originator = models.ForeignKey("v1.CanvasUser", on_delete=models.DO_NOTHING, null=True)
+    # Blank when a user made the change.
+    plugin_name = models.CharField(max_length=256, blank=True, default="")
+
+
 class NoteParticipant(IdentifiableModel):
     """A patient contact who took part in a note."""
 
@@ -492,4 +512,5 @@ __exports__ = (
     "CurrentNoteStateEvent",
     "NoteActionEvent",
     "NoteParticipant",
+    "NoteTypeChange",
 )

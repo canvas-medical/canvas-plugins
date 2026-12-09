@@ -10,6 +10,7 @@ from canvas_sdk.v1.data import (
     NoteParticipant,
     NoteStateChangeEvent,
     NoteType,
+    NoteTypeChange,
     ScheduleDuration,
 )
 from canvas_sdk.v1.data.action_event_base import EventTypeChoices
@@ -110,3 +111,15 @@ class NoteParticipantFactory(factory.django.DjangoModelFactory[NoteParticipant])
         "canvas_sdk.test_utils.factories.PatientContactPersonFactory",
         patient=factory.SelfAttribute("..note.patient"),
     )
+
+
+class NoteTypeChangeFactory(factory.django.DjangoModelFactory[NoteTypeChange]):
+    """Factory for creating a NoteTypeChange."""
+
+    class Meta:
+        model = NoteTypeChange
+
+    note = factory.SubFactory(NoteFactory)
+    from_note_type_version = factory.SelfAttribute("note.note_type_version")
+    to_note_type_version = factory.SubFactory(NoteTypeFactory)
+    originator = factory.SelfAttribute("note.originator")

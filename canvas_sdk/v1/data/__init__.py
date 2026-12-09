@@ -221,6 +221,7 @@ from .note import (
     NoteParticipant,
     NoteStateChangeEvent,
     NoteType,
+    NoteTypeChange,
     NoteTypePossibleDuration,
     ScheduleDuration,
 )
@@ -629,6 +630,7 @@ __all__ = __exports__ = (
     "NoteTask",
     "NoteTaskLabel",
     "NoteType",
+    "NoteTypeChange",
     "NoteTypePossibleDuration",
     "Observation",
     "ObservationCoding",

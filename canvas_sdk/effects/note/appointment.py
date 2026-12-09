@@ -251,6 +251,32 @@ class Appointment(AppointmentABC):
                     )
                 )
 
+        # A checked-in note changes type through Note.update(). Resending the appointment's
+        # current type passes, since many plugins resend every field on update.
+        if method == "update" and self.appointment_note_type_id and self.instance_id:
+            appointment = (
+                AppointmentDataModel.objects.filter(id=self.instance_id)
+                .values("note__note_type_version__category", "note_type__unique_identifier")
+                .first()
+            )
+            if (
+                appointment
+                and appointment["note__note_type_version__category"]
+                not in (None, NoteTypeCategories.APPOINTMENT)
+                and not NoteType.objects.filter(
+                    id=self.appointment_note_type_id,
+                    unique_identifier=appointment["note_type__unique_identifier"],
+                ).exists()
+            ):
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        "Cannot change the note type of a checked-in appointment; use "
+                        "Note.update() with note_type_id instead.",
+                        self.appointment_note_type_id,
+                    )
+                )
+
         # Rescheduling recreates the appointment and books its note again, so it needs a
         # note that is still an appointment note (checking in converts it to an encounter
         # note type) in a reschedulable state. A missing appointment has its own "does not

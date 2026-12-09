@@ -10,7 +10,14 @@ from pydantic_core import ValidationError
 
 from canvas_generated.messages.effects_pb2 import EffectType
 from canvas_sdk.effects.note.note import Note
-from canvas_sdk.v1.data.note import NoteStates, NoteTypeCategories
+from canvas_sdk.test_utils.factories import AppointmentFactory, NoteFactory, NoteTypeFactory
+from canvas_sdk.v1.data.note import (
+    CurrentNoteStateEvent,
+    NoteStates,
+    NoteType,
+    NoteTypeCategories,
+)
+from canvas_sdk.v1.data.note import Note as NoteModel
 
 
 @pytest.fixture
@@ -120,9 +127,8 @@ def test_note_update_success(mock_db_queries: dict[str, MagicMock]) -> None:
 def test_note_update_prevents_changing_immutable_fields(
     mock_db_queries: dict[str, MagicMock],
 ) -> None:
-    """Test that updating note_type_id or patient_id raises error."""
+    """Test that updating patient_id raises error."""
     note = Note(instance_id=str(uuid4()))
-    note.note_type_id = str(uuid4())
     note.patient_id = str(uuid4())
 
     with pytest.raises(ValidationError) as exc_info:
@@ -130,7 +136,6 @@ def test_note_update_prevents_changing_immutable_fields(
 
     errors = exc_info.value.errors()
     error_messages = [str(e) for e in errors]
-    assert any("note_type_id' cannot be updated" in msg for msg in error_messages)
     assert any("patient_id' cannot be updated" in msg for msg in error_messages)
 
 
@@ -839,3 +844,132 @@ def test_discharge_note_not_inpatient(mock_db_queries: dict[str, MagicMock]) -> 
     errors = exc_info.value.errors()
     msgs = [e["msg"] for e in errors]
     assert "Only inpatient notes can be discharged." in msgs
+
+
+def _note_in_state(
+    state: NoteStates,
+    category: NoteTypeCategories = NoteTypeCategories.ENCOUNTER,
+) -> NoteModel:
+    """A note of a ``category`` note type whose current state is ``state``."""
+    note = NoteFactory.create(note_type_version=NoteTypeFactory.create(category=category))
+    CurrentNoteStateEvent.objects.create(note=note, state=state)
+    return note
+
+
+def _note_type_change_errors(note: NoteModel, note_type: NoteType) -> list[str]:
+    """The messages Note.update() refuses changing ``note`` to ``note_type`` with."""
+    with pytest.raises(ValidationError) as exc_info:
+        Note(instance_id=str(note.id), note_type_id=str(note_type.id)).update()
+    return [e["msg"] for e in exc_info.value.errors()]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("state", [NoteStates.NEW, NoteStates.CONVERTED, NoteStates.UNLOCKED])
+def test_note_update_changes_note_type_of_new_checked_in_or_unlocked_note(
+    state: NoteStates,
+) -> None:
+    """A new, checked-in or unlocked encounter note can change to another encounter type."""
+    note = _note_in_state(state)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
+
+    effect = Note(instance_id=str(note.id), note_type_id=str(new_type.id)).update()
+
+    assert effect.type == EffectType.UPDATE_NOTE
+    assert json.loads(effect.payload)["data"]["note_type_id"] == str(new_type.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("state", "category"),
+    [
+        (NoteStates.PUSHED, NoteTypeCategories.ENCOUNTER),
+        (NoteStates.LOCKED, NoteTypeCategories.ENCOUNTER),
+        (NoteStates.SIGNED, NoteTypeCategories.ENCOUNTER),
+        (NoteStates.DELETED, NoteTypeCategories.ENCOUNTER),
+        (NoteStates.BOOKED, NoteTypeCategories.APPOINTMENT),
+    ],
+)
+def test_note_update_refuses_note_type_change_in_other_states(
+    state: NoteStates, category: NoteTypeCategories
+) -> None:
+    """Pushed, locked, signed and deleted notes, and booked appointments, keep their type."""
+    note = _note_in_state(state, category)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
+
+    assert "Only a new, checked-in or unlocked note's type can be changed." in (
+        _note_type_change_errors(note, new_type)
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("current_category", "new_category"),
+    [
+        (NoteTypeCategories.INPATIENT, NoteTypeCategories.ENCOUNTER),
+        (NoteTypeCategories.ENCOUNTER, NoteTypeCategories.INPATIENT),
+    ],
+)
+def test_note_update_refuses_note_type_change_to_or_from_inpatient(
+    current_category: NoteTypeCategories, new_category: NoteTypeCategories
+) -> None:
+    """Only an encounter note can change type, and only to another encounter type."""
+    note = _note_in_state(NoteStates.NEW, current_category)
+    new_type = NoteTypeFactory.create(category=new_category)
+
+    assert _note_type_change_errors(note, new_type) == ["Inpatient notes can't change type."]
+
+
+@pytest.mark.django_db
+def test_note_update_refuses_inactive_note_type() -> None:
+    """An inactive note type can't be used."""
+    note = _note_in_state(NoteStates.NEW)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_active=False)
+
+    assert _note_type_change_errors(note, new_type) == [
+        "That note type can't be used for this note."
+    ]
+
+
+@pytest.mark.django_db
+def test_note_update_refuses_unscheduleable_note_type_for_note_with_appointment() -> None:
+    """A note with an appointment needs a scheduleable type, since the appointment takes it."""
+    note = _note_in_state(NoteStates.CONVERTED)
+    AppointmentFactory.create(note=note, patient=note.patient, provider=note.provider)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_scheduleable=False)
+
+    assert _note_type_change_errors(note, new_type) == [
+        "That note type can't be used for this note."
+    ]
+
+
+@pytest.mark.django_db
+def test_note_update_allows_unscheduleable_note_type_for_note_without_appointment() -> None:
+    """A note with no appointment can take an unscheduleable type."""
+    note = _note_in_state(NoteStates.NEW)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_scheduleable=False)
+
+    effect = Note(instance_id=str(note.id), note_type_id=str(new_type.id)).update()
+
+    assert effect.type == EffectType.UPDATE_NOTE
+
+
+@pytest.mark.django_db
+def test_note_update_refuses_the_current_note_type() -> None:
+    """Sending the note's current type is refused."""
+    note = _note_in_state(NoteStates.NEW)
+
+    assert _note_type_change_errors(note, note.note_type_version) == [
+        "The note already has that note type."
+    ]
+
+
+@pytest.mark.django_db
+def test_note_update_refuses_another_version_of_the_current_note_type() -> None:
+    """Another version of the note's current type is the same type."""
+    note = _note_in_state(NoteStates.NEW)
+    other_version = NoteTypeFactory.create(
+        category=NoteTypeCategories.ENCOUNTER,
+        unique_identifier=note.note_type_version.unique_identifier,
+    )
+
+    assert _note_type_change_errors(note, other_version) == ["The note already has that note type."]

@@ -9,9 +9,13 @@ from canvas_generated.messages.effects_pb2 import EffectType
 from canvas_sdk.effects import Effect
 from canvas_sdk.effects.note.base import NoteOrAppointmentABC
 from canvas_sdk.effects.note_metadata.base import _NoteMetadata
+from canvas_sdk.v1.data import Appointment as AppointmentModel
 from canvas_sdk.v1.data import Note as NoteModel
 from canvas_sdk.v1.data import NoteType, Patient, Staff
 from canvas_sdk.v1.data.note import NoteStates, NoteTypeCategories
+
+# The states in which Note.update() can change a note's type.
+NOTE_TYPE_CHANGEABLE_STATES = (NoteStates.NEW, NoteStates.CONVERTED, NoteStates.UNLOCKED)
 
 TRANSITION_STATE_MATRIX = {
     NoteStates.NEW: [
@@ -241,6 +245,67 @@ class Note(NoteOrAppointmentABC):
 
         return True, None
 
+    def _note_type_change_errors(
+        self, note_id: UUID | str, note_type_id: UUID | str
+    ) -> list[InitErrorDetails]:
+        """Return the reasons the note's type cannot change to ``note_type_id``, if any.
+
+        A missing note or note type has its own "does not exist" error, so nothing is
+        returned for either here.
+        """
+        note = (
+            NoteModel.objects.filter(id=note_id)
+            .values_list(
+                "dbid",
+                "current_state__state",
+                "note_type_version__category",
+                "note_type_version__unique_identifier",
+            )
+            .first()
+        )
+        new_type = (
+            NoteType.objects.filter(id=note_type_id)
+            .values_list("category", "unique_identifier", "is_active", "is_scheduleable")
+            .first()
+        )
+        if not note or not new_type:
+            return []
+
+        note_dbid, state, category, unique_identifier = note
+        new_category, new_unique_identifier, is_active, is_scheduleable = new_type
+        errors = []
+
+        if state not in NOTE_TYPE_CHANGEABLE_STATES:
+            errors.append(
+                self._create_error_detail(
+                    "value",
+                    "Only a new, checked-in or unlocked note's type can be changed.",
+                    note_type_id,
+                )
+            )
+        if category != NoteTypeCategories.ENCOUNTER or new_category != NoteTypeCategories.ENCOUNTER:
+            errors.append(
+                self._create_error_detail(
+                    "value", "Inpatient notes can't change type.", note_type_id
+                )
+            )
+        # The note's appointment takes the same type, so it has to be scheduleable.
+        if not is_active or (
+            not is_scheduleable and AppointmentModel.objects.filter(note_id=note_dbid).exists()
+        ):
+            errors.append(
+                self._create_error_detail(
+                    "value", "That note type can't be used for this note.", note_type_id
+                )
+            )
+        if new_unique_identifier == unique_identifier:
+            errors.append(
+                self._create_error_detail(
+                    "value", "The note already has that note type.", note_type_id
+                )
+            )
+        return errors
+
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:
         """
         Validates the note type category and returns a list of error details if validation fails.
@@ -344,14 +409,8 @@ class Note(NoteOrAppointmentABC):
                 )
 
         elif method == "update":
-            if self.note_type_id:
-                errors.append(
-                    self._create_error_detail(
-                        "invalid",
-                        "Field 'note_type_id' cannot be updated for a note.",
-                        self.note_type_id,
-                    )
-                )
+            if self.note_type_id and self.instance_id:
+                errors.extend(self._note_type_change_errors(self.instance_id, self.note_type_id))
             if self.patient_id:
                 errors.append(
                     self._create_error_detail(
