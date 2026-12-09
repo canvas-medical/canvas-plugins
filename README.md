@@ -269,7 +269,7 @@ $ canvas deploy acme__billing --push-only --snapshot
 $ canvas deploy --plugin acme__intake --plugin acme__billing --ref main --instance acme-staging
 ```
 
-Each `--plugin` names the plugin as `[<publisher>/]<name>`, and Canvas Platform deploys each one's revision at that ref. Values stored beforehand with `canvas config set ... --no-deploy` go out with it.
+Each `--plugin` names the plugin as `[<publisher>/]<name>`, and Canvas Platform deploys each one's revision at that ref. For a plugin already installed on the instance, values stored beforehand with `canvas config set ... --no-deploy` go out with that deployment.
 
 ## `canvas clone`
 

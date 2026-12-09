@@ -11,7 +11,8 @@ person signed in with ``canvas login``:
   * ``canvas deploy``: commits and pushes the working tree, or pushes a snapshot of a
     plugin inside a larger repository, to ``main`` or to the branch ``--branch``
     names, then deploys it. With ``--plugin``, deploys released versions of several
-    plugins together in one deployment, pushing nothing.
+    plugins together in one deployment, or with ``--ref`` every named plugin at that
+    pushed branch, tag or commit, pushing nothing.
   * ``canvas clone``: checks out a plugin's repository, ready to push.
   * ``canvas enable`` / ``disable``, ``canvas config list`` / ``set`` / ``unset`` and
     ``canvas uninstall``: through platform for a plugin it manages. Signed in, any
