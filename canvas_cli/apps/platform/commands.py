@@ -1008,6 +1008,11 @@ def _deploy_named(
             version each ``--plugin`` names.
         assume_yes (bool): Whether ``--yes`` was passed.
     """
+    if ref is not None and not ref.strip():
+        raise typer.BadParameter(
+            "--ref is empty. Name the pushed branch, tag or commit every --plugin deploys at, "
+            "such as --ref main."
+        )
     entries: list[dict[str, str]] = [
         _parse_released_plugin(value) if ref is None else _parse_ref_plugin(value, ref)
         for value in plugins
