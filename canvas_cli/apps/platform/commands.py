@@ -933,6 +933,42 @@ def _push(
 
 
 _PLUGIN_EXAMPLE = "canvas-medical/scribe_core@2.0.0"
+_REF_PLUGIN_EXAMPLE = "canvas-medical/scribe_core"
+
+
+def _parse_plugin_name(value: str, spec: str, *, form: str, example: str) -> dict[str, str]:
+    """The ``name`` and optional ``publisher`` of a ``--plugin`` entry.
+
+    Args:
+        value (str): The ``--plugin`` value as written, for the refusal message.
+        spec (str): The ``[<publisher>/]<name>`` part of it.
+        form (str): How the entry is written, for the refusal message.
+        example (str): An entry written that way, for the refusal message.
+
+    Returns:
+        dict[str, str]: ``name``, plus ``publisher`` when one is written.
+    """
+    publisher, slash, name = spec.rpartition("/")
+    valid_name = PLUGIN_NAME_PATTERN.match(name) and len(name) <= PLUGIN_NAME_MAX_LENGTH
+    if not valid_name or (slash and (not publisher or "/" in publisher)):
+        raise typer.BadParameter(
+            f"--plugin '{value}' does not name a plugin. Write {form}, such as {example}, "
+            "where the name starts with a lowercase letter and holds only lowercase letters, "
+            f"digits and underscores, at most {PLUGIN_NAME_MAX_LENGTH} characters."
+        )
+    return {"name": name} | ({"publisher": publisher} if publisher else {})
+
+
+def _parse_ref_plugin(value: str, ref: str) -> dict[str, str]:
+    """The deployment entry for one ``--plugin [<publisher>/]<name>`` deployed at ``--ref``."""
+    form = "[<publisher>/]<name> with --ref"
+    if "@" in value:
+        raise typer.BadParameter(
+            f"--plugin '{value}' names a version, but --ref deploys every --plugin at that ref. "
+            f"Write {form}, such as {_REF_PLUGIN_EXAMPLE}, or leave out --ref to deploy "
+            "released versions."
+        )
+    return _parse_plugin_name(value, value, form=form, example=_REF_PLUGIN_EXAMPLE) | {"ref": ref}
 
 
 def _parse_released_plugin(value: str) -> dict[str, str]:
@@ -941,17 +977,11 @@ def _parse_released_plugin(value: str) -> dict[str, str]:
     if not at:
         raise typer.BadParameter(
             f"--plugin '{value}' names no version. Write [<publisher>/]<name>@<version>, "
-            f"such as {_PLUGIN_EXAMPLE}."
+            f"such as {_PLUGIN_EXAMPLE}, or add --ref to deploy a pushed branch, tag or commit."
         )
-    publisher, slash, name = spec.rpartition("/")
-    valid_name = PLUGIN_NAME_PATTERN.match(name) and len(name) <= PLUGIN_NAME_MAX_LENGTH
-    if not valid_name or (slash and (not publisher or "/" in publisher)):
-        raise typer.BadParameter(
-            f"--plugin '{value}' does not name a plugin. Write [<publisher>/]<name>@<version>, "
-            f"such as {_PLUGIN_EXAMPLE}, where the name starts with a lowercase letter and holds "
-            f"only lowercase letters, digits and underscores, at most {PLUGIN_NAME_MAX_LENGTH} "
-            "characters."
-        )
+    entry = _parse_plugin_name(
+        value, spec, form="[<publisher>/]<name>@<version>", example=_PLUGIN_EXAMPLE
+    )
     normalized = normalized_version(version)
     if normalized is None:
         raise typer.BadParameter(
@@ -963,21 +993,35 @@ def _parse_released_plugin(value: str) -> dict[str, str]:
             f"--plugin '{value}': '{version}' is not written as an exact version; write it as "
             f"'{normalized}'."
         )
-    return {"name": name, "version": version} | ({"publisher": publisher} if publisher else {})
+    return entry | {"version": version}
 
 
-def _deploy_released(plugins: list[str], instance: list[str], *, assume_yes: bool) -> None:
-    """Deploy released versions of several plugins together, in one deployment."""
-    entries = [_parse_released_plugin(value) for value in plugins]
+def _deploy_named(
+    plugins: list[str], instance: list[str], ref: str | None, *, assume_yes: bool
+) -> None:
+    """Deploy several plugins Canvas Platform holds together, in one deployment.
+
+    Args:
+        plugins (list[str]): The ``--plugin`` values.
+        instance (list[str]): The ``--instance`` slugs.
+        ref (str | None): The ``--ref`` every plugin deploys at; None deploys the released
+            version each ``--plugin`` names.
+        assume_yes (bool): Whether ``--yes`` was passed.
+    """
+    entries: list[dict[str, str]] = [
+        _parse_released_plugin(value) if ref is None else _parse_ref_plugin(value, ref)
+        for value in plugins
+    ]
     client = PlatformClient(auth.resolve_platform_url())
     targets = _resolve_instances(client, instance, "deploy_plugin", verb="deploy plugins to")
-    print(f"Deploying {', '.join(plugins)} to {', '.join(targets)}…")
+    described: str = ", ".join(_describe(entry) for entry in entries)
+    print(f"Deploying {described} to {', '.join(targets)}…")
     _dispatch(
         client,
         "deploy",
         entries,
         targets,
-        what=f"Deploy of {', '.join(plugins)}",
+        what=f"Deploy of {described}",
         assume_yes=assume_yes,
     )
 
@@ -992,15 +1036,19 @@ def deploy(
         "--plugin",
         help=(
             "Deploy this released plugin, written [<publisher>/]<name>@<version> with an exact "
-            "version, without a plugin folder or a push (repeatable). Every --plugin goes out "
-            "in one deployment."
+            "version, without a plugin folder or a push (repeatable). With --ref, write "
+            "[<publisher>/]<name> and every --plugin deploys at that ref. Every --plugin goes "
+            "out in one deployment."
         ),
     ),
     instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
     ref: str | None = typer.Option(
         None,
         "--ref",
-        help="Deploy a pushed branch, tag or full commit SHA as-is, without pushing.",
+        help=(
+            "Deploy a pushed branch, tag or full commit SHA as-is, without pushing. With "
+            "--plugin, every named plugin deploys at this ref."
+        ),
     ),
     no_push: bool = typer.Option(
         False, "--no-push", help="Deploy the pushed 'main' as-is, without pushing HEAD first."
@@ -1092,8 +1140,13 @@ def deploy(
     those released versions, so plugins that have to move together, such as two
     products moving to a new major version of a dependency they share, install
     together. Each version is exact. Without a publisher, Canvas Platform finds the
-    plugin by name. --plugin takes no plugin folder, --ref, --no-push, --push-only,
+    plugin by name. --plugin takes no plugin folder, --no-push, --push-only,
     --snapshot or --branch.
+
+    With --plugin and --ref, each --plugin is written `[<publisher>/]<name>` and every
+    named plugin deploys at that pushed branch, tag or commit in one deployment, so
+    plugins pushed with --push-only go out together. A --plugin naming a version is
+    refused with --ref.
 
     When Canvas Platform refuses a deploy because plugins already installed pin
     another version of a dependency, and names releases that fit, deploy prints the
@@ -1105,7 +1158,6 @@ def deploy(
             option
             for option, used in (
                 ("a plugin folder", plugin_dir is not None),
-                ("--ref", ref is not None),
                 ("--no-push", no_push),
                 ("--push-only", push_only),
                 ("--snapshot", snapshot),
@@ -1115,10 +1167,10 @@ def deploy(
         ]
         if given:
             raise typer.BadParameter(
-                "--plugin deploys released versions without pushing, so it takes no "
-                f"{' or '.join(given)}."
+                "--plugin deploys what Canvas Platform already holds, without pushing, so it "
+                f"takes no {' or '.join(given)}."
             )
-        _deploy_released(plugin, instance, assume_yes=assume_yes)
+        _deploy_named(plugin, instance, ref, assume_yes=assume_yes)
         return
     if plugin_dir is None:
         raise typer.BadParameter(
@@ -1576,16 +1628,23 @@ def set_variables(
     ),
     instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
     host: str | None = typer.Option(None, "--host", help="Canvas instance URL or name"),
+    no_deploy: bool = typer.Option(
+        False,
+        "--no-deploy",
+        help="Store the values without a configure deployment; they apply on the plugin's next deploy.",
+    ),
 ) -> None:
     """Set a plugin's variables.
 
     For a plugin Canvas Platform manages, the values are stored in platform and a
-    configure deployment brings them to the running plugin. A variable's
-    sensitivity comes from the manifest; --secret and --variable say it for a key
-    no revision declares. Without --instance, the only instance the plugin is
-    installed on that you can configure is targeted.
+    configure deployment brings them to the running plugin. With --no-deploy the
+    values are stored and no deployment starts, so they apply on the plugin's next
+    deploy. A variable's sensitivity comes from the manifest; --secret and
+    --variable say it for a key no revision declares. Without --instance, the only
+    instance the plugin is installed on that you can configure is targeted.
 
-    For any other plugin, the values are written to the instance directly.
+    For any other plugin, the values are written to the instance directly, and
+    --no-deploy is refused.
     """
     parsed: list[tuple[str, str, bool | None]] = [
         *((*_parse_pair(item), None) for item in variables or []),
@@ -1599,6 +1658,11 @@ def set_variables(
 
     managed = _managed(plugin_name, instance, host, "config set")
     if managed is None:
+        if no_deploy:
+            raise typer.BadParameter(
+                f"'{plugin_name}' is not managed by Canvas Platform, so its values are written "
+                "to the instance directly and take effect at once; leave out --no-deploy."
+            )
         pairs = [f"{key}={value}" for key, value, _ in parsed]
         for url in _direct_hosts(instance, host):
             instance_plugin.update(
@@ -1619,6 +1683,9 @@ def set_variables(
         for key, value, sensitive in parsed:
             client.set_variable(slug, plugin_name, key, value, sensitive, _record_publisher(plugin))
     print(f"Stored {len(parsed)} value(s) for {plugin_name} on {', '.join(targets)}.")
+    if no_deploy:
+        print(f"They apply on {plugin_name}'s next deploy.")
+        return
     _dispatch(
         client,
         "configure",
