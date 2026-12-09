@@ -79,7 +79,7 @@ class ScheduleEvent(AppointmentABC):
         if self.note_type_id:
             note_type = (
                 NoteType.objects.values("category", "is_patient_required", "allow_custom_title")
-                .filter(id=self.note_type_id)
+                .filter(id=self.note_type_id, deprecated_at__isnull=True)
                 .first()
             )
 
