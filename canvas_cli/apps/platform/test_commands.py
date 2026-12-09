@@ -5043,33 +5043,24 @@ def test_deploy_a_folder_at_an_empty_ref_is_refused(
     mock_run.assert_not_called()
 
 
-def test_deploy_plugins_at_a_ref_send_the_whole_commit_and_print_it_shortened(
+def test_deploy_a_plugin_at_a_commit_sends_the_whole_commit_and_prints_it_shortened(
     api: requests_mock_module.Mocker, signed_in: None
 ) -> None:
-    """A commit --ref reaches Platform whole on every entry; only the printed lines shorten it."""
+    """A commit --ref for one --plugin, such as a commit in that plugin's own repository on
+    Platform, reaches Platform whole; only the printed lines shorten it.
+    """
     sha = "3f2a9c41d07be5a6c1f08e2d9b4471c3a5e60f12"
 
     result = runner.invoke(
         app,
-        [
-            "deploy",
-            "--plugin",
-            "acme/scribe",
-            "--plugin",
-            "intake",
-            "--ref",
-            sha,
-            "--instance",
-            "acme-staging",
-        ],
+        ["deploy", "--plugin", "acme/scribe", "--ref", sha, "--instance", "acme-staging"],
     )
 
     assert result.exit_code == 0, result.output
     assert _requests_to(api, "POST", "/deployments")[0].json()["plugins"] == [
         {"name": "scribe", "publisher": "acme", "ref": sha},
-        {"name": "intake", "ref": sha},
     ]
-    assert f"Deploying acme/scribe@{sha[:12]}, intake@{sha[:12]} to acme-staging…" in result.output
+    assert f"Deploying acme/scribe@{sha[:12]} to acme-staging…" in result.output
     assert sha not in result.output
 
 

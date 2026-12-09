@@ -224,7 +224,7 @@ $ canvas deploy --plugin [PUBLISHER/]NAME [--plugin ...] --ref REF [OPTIONS]
 
 **Options**:
 
-- `--plugin TEXT`: Deploy a released plugin, written `[<publisher>/]<name>@<version>` with an exact version in its normal form, without a plugin folder or a push. Repeatable; every `--plugin` goes out in one deployment. Without a publisher, Canvas Platform finds the plugin by name. With `--ref`, write `[<publisher>/]<name>` with no version, and every `--plugin` deploys at that ref; a `--plugin` naming a version is refused. Takes no `PLUGIN_DIR`, `--no-push`, `--push-only`, `--snapshot` or `--branch`. See [Dependencies and bundles](#dependencies-and-bundles) and [Deploying many plugins at one ref](#deploying-many-plugins-at-one-ref)
+- `--plugin TEXT`: Deploy a plugin already on Canvas Platform, written `[<publisher>/]<name>@<version>` for a released version, with an exact version in its normal form, without a plugin folder or a push. Repeatable; every `--plugin` goes out in one deployment. Without a publisher, Canvas Platform finds the plugin by name. With `--ref`, write `[<publisher>/]<name>` with no version, and every `--plugin` deploys at that ref; a `--plugin` naming a version is refused. Takes no `PLUGIN_DIR`, `--no-push`, `--push-only`, `--snapshot` or `--branch`. See [Dependencies and bundles](#dependencies-and-bundles) and [Deploying many plugins at one ref](#deploying-many-plugins-at-one-ref)
 - `--instance TEXT`: Instance to deploy to, repeatable. Without it, deploy targets the only instance you can deploy to and otherwise lists the choices
 - `--ref TEXT`: Deploy a pushed branch, tag or full commit SHA as-is, without pushing. Canvas Platform resolves the ref in the plugin's repository, so a branch someone else pushed, such as Canvas Studio's `canvas-studio`, deploys without being in your local clone; the plugin folder is read only for the manifest's name and publisher. Platform deploys a commit not on `main` only to your organization's test instances. With `--plugin`, every named plugin deploys at this ref
 - `--no-push`: Deploy the pushed `main` as-is, without pushing
@@ -261,7 +261,7 @@ Each `--plugin` names an exact version, which Canvas Platform resolves to the ne
 
 ### Deploying many plugins at one ref
 
-Plugins pushed with `--push-only` can go out together in one deployment at a branch, tag or commit they share, such as `main`:
+Plugins pushed with `--push-only` can go out together in one deployment at a branch or tag they share, such as `main`. Each plugin has its own repository on Canvas Platform, and a snapshot is a new commit there, so a commit SHA, including the monorepo's, names at most one plugin's commit:
 
 ```console
 $ canvas deploy acme__intake --push-only --snapshot

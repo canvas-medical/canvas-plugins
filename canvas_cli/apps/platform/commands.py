@@ -12,7 +12,7 @@ person signed in with ``canvas login``:
     plugin inside a larger repository, to ``main`` or to the branch ``--branch``
     names, then deploys it. With ``--plugin``, deploys released versions of several
     plugins together in one deployment, or with ``--ref`` every named plugin at that
-    pushed branch, tag or commit, pushing nothing.
+    pushed branch or tag, pushing nothing.
   * ``canvas clone``: checks out a plugin's repository, ready to push.
   * ``canvas enable`` / ``disable``, ``canvas config list`` / ``set`` / ``unset`` and
     ``canvas uninstall``: through platform for a plugin it manages. Signed in, any
@@ -1160,7 +1160,7 @@ def deploy(
     --snapshot or --branch.
 
     With --plugin and --ref, each --plugin is written `[<publisher>/]<name>` and every
-    named plugin deploys at that pushed branch, tag or commit in one deployment, so
+    named plugin deploys at that pushed branch or tag in one deployment, so
     plugins pushed with --push-only go out together. A --plugin naming a version is
     refused with --ref.
 
