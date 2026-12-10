@@ -189,7 +189,11 @@ from .patient_administrative_document import (
 )
 from .patient_group import PatientGroupFactory, PatientGroupMemberFactory
 from .payment_card import PaymentCardFactory
-from .payment_collection import CreditCardChargeFactory, PaymentCollectionFactory
+from .payment_collection import (
+    CardRefundFactory,
+    CreditCardChargeFactory,
+    PaymentCollectionFactory,
+)
 from .plan import PlanFactory
 from .plugin_command import PluginCommandFactory
 from .population_health import (
@@ -308,6 +312,7 @@ __all__ = (
     "CancelPrescriptionFactory",
     "CancelPrescriptionResponseFactory",
     "CanvasUserFactory",
+    "CardRefundFactory",
     "CarePlanCodingFactory",
     "CarePlanFactory",
     "ChangeMedicationFactory",
