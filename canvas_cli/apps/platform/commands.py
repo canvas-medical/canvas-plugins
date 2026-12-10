@@ -1175,7 +1175,7 @@ def deploy(
     With --plugin and --ref, each --plugin is written `[<publisher>/]<name>` and every
     named plugin deploys at that pushed branch or tag in one deployment, so
     plugins pushed with --push-only go out together. A --plugin naming a version is
-    refused with --ref, and so is a commit --ref with more than one --plugin, since each
+    refused with --ref, and so is a full commit SHA --ref with more than one --plugin, since each
     plugin has its own repository on Canvas Platform. Canvas Platform checks every
     plugin's ref before deploying any, so one it cannot find refuses the whole
     deployment. Once accepted, each plugin deploys on its own: a failure on one cancels
