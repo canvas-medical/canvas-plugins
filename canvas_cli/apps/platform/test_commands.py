@@ -5015,6 +5015,76 @@ def test_deploy_plugins_at_a_ref_refuses_a_plugin_folder(
     assert not requests_mock.called
 
 
+def test_deploy_several_plugins_at_a_commit_is_refused_before_platform_is_called(
+    requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """Each plugin is its own repository on Platform, so a commit --ref with several --plugin,
+    such as the monorepo commit a --push-only --snapshot came from, is refused up front.
+    """
+    sha = "3f2a9c41d07be5a6c1f08e2d9b4471c3a5e60f12"
+
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "acme__intake",
+            "--plugin",
+            "acme__billing",
+            "--ref",
+            sha,
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert f"--ref {sha[:12]} is a commit" in output
+    assert "a branch or tag they share" in output
+    assert not requests_mock.called
+
+
+def test_deploy_plugins_at_a_ref_one_plugin_lacks_deploys_nothing(
+    api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """When Platform cannot find the ref for one --plugin it refuses the whole deployment,
+    and the CLI prints its sentence and waits on nothing.
+    """
+    api.post(
+        f"{API}/deployments",
+        status_code=400,
+        json={
+            "error": "acme__billing: No branch, tag or commit named 'release-2'.",
+            "code": "ref_not_found",
+        },
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "acme__intake",
+            "--plugin",
+            "acme__billing",
+            "--ref",
+            "release-2",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "acme__billing: No branch, tag or commit named 'release-2'." in result.output
+    assert _requests_to(api, "POST", "/deployments")[0].json()["plugins"] == [
+        {"name": "acme__intake", "ref": "release-2"},
+        {"name": "acme__billing", "ref": "release-2"},
+    ]
+    assert not _requests_to(api, "GET", "/deployments/6f1c")
+    assert "Deployment 6f1c created." not in result.output
+
+
 def test_deploy_plugins_at_an_empty_ref_is_refused(
     requests_mock: requests_mock_module.Mocker, signed_in: None
 ) -> None:

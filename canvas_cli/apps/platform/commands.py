@@ -569,6 +569,9 @@ def _report(deployment: dict[str, Any] | None, deployment_id: str, *, what: str)
     raise typer.Exit(1)
 
 
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+
+
 def _short_ref(ref: str) -> str:
     """A ref as printed: a full commit sha shortened to 12 characters, a branch or tag whole.
 
@@ -578,7 +581,7 @@ def _short_ref(ref: str) -> str:
     Returns:
         str: The ref to print.
     """
-    return ref[:12] if re.fullmatch(r"[0-9a-f]{40}", ref) else ref
+    return ref[:12] if _COMMIT_SHA.fullmatch(ref) else ref
 
 
 def _describe(entry: dict[str, str]) -> str:
@@ -1024,6 +1027,14 @@ def _deploy_named(
             version each ``--plugin`` names.
         assume_yes (bool): Whether ``--yes`` was passed.
     """
+    # Each plugin is its own repository on Canvas Platform, so a commit is in one at most.
+    if ref is not None and len(plugins) > 1 and _COMMIT_SHA.fullmatch(ref):
+        raise typer.BadParameter(
+            f"--ref {_short_ref(ref)} is a commit, and each plugin has its own repository on "
+            "Canvas Platform, so a commit names at most one plugin's revision. Deploy several "
+            "--plugin at a branch or tag they share, such as --ref main, or each at its own "
+            "commit."
+        )
     entries: list[dict[str, str]] = [
         _parse_released_plugin(value) if ref is None else _parse_ref_plugin(value, ref)
         for value in plugins
@@ -1064,7 +1075,8 @@ def deploy(
         "--ref",
         help=(
             "Deploy a pushed branch, tag or full commit SHA as-is, without pushing. With "
-            "--plugin, every named plugin deploys at this ref."
+            "--plugin, every named plugin deploys at this ref, which is a branch or tag "
+            "when naming several, since a commit is in one plugin's repository."
         ),
     ),
     no_push: bool = typer.Option(
@@ -1163,7 +1175,11 @@ def deploy(
     With --plugin and --ref, each --plugin is written `[<publisher>/]<name>` and every
     named plugin deploys at that pushed branch or tag in one deployment, so
     plugins pushed with --push-only go out together. A --plugin naming a version is
-    refused with --ref.
+    refused with --ref, and so is a commit --ref with more than one --plugin, since each
+    plugin has its own repository on Canvas Platform. Canvas Platform checks every
+    plugin's ref before deploying any, so one it cannot find refuses the whole
+    deployment. Once accepted, each plugin deploys on its own: a failure on one cancels
+    the plugins that depend on it and leaves the others deployed.
 
     When Canvas Platform refuses a deploy because plugins already installed pin
     another version of a dependency, and names releases that fit, deploy prints the
