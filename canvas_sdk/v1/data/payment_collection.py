@@ -71,9 +71,70 @@ class CreditCardCharge(AuditedModel, IdentifiableModel):
         max_length=50, choices=CreditCardChargeState.choices, default=CreditCardChargeState.PENDING
     )
     provider = models.CharField(max_length=255, default="stripe")
+    # Blank on charges made before Canvas saved the card, until a refund window reads it.
+    card_brand = models.CharField(max_length=50, blank=True, default="")
+    card_last4 = models.CharField(max_length=4, blank=True, default="")
+
+
+class CardRefundStatus(models.TextChoices):
+    """Where a card refund stands with its payment provider."""
+
+    SUBMITTING = "submitting", "Submitting"
+    PENDING = "pending", "Pending"
+    SUCCEEDED = "succeeded", "Succeeded"
+    FAILED = "failed", "Failed"
+    CANCELED = "canceled", "Canceled"
+
+
+class CardRefundScope(models.TextChoices):
+    """What a card refund covers: one claim the charge paid, or the whole payment."""
+
+    CLAIM = "claim", "Claim"
+    WHOLE_PAYMENT = "whole_payment", "Whole payment"
+
+
+class CardRefund(AuditedModel, IdentifiableModel):
+    """A refund of a card charge, sent to the charge's payment provider.
+
+    ``payment_collection`` is the refund's own negative collection, holding its postings and
+    receipt once the provider accepts the refund. ``originator`` is who started the refund:
+    Canvas when a plugin refunded with no person behind it, with ``plugin_name`` naming the
+    plugin.
+    """
+
+    class Meta:
+        db_table = "canvas_sdk_data_quality_and_revenue_cardrefund_001"
+
+    objects = BaseModelManager()
+
+    # Every refund has an originator, unlike the optional one on AuditedModel.
+    originator = models.ForeignKey("v1.CanvasUser", on_delete=models.DO_NOTHING, related_name="+")
+    credit_card_charge = models.ForeignKey(
+        CreditCardCharge, on_delete=models.DO_NOTHING, related_name="refunds"
+    )
+    payment_collection = models.OneToOneField(
+        PaymentCollection, on_delete=models.DO_NOTHING, related_name="card_refund", null=True
+    )
+    scope = models.CharField(max_length=20, choices=CardRefundScope.choices)
+    claim = models.ForeignKey(
+        "v1.Claim", on_delete=models.DO_NOTHING, related_name="card_refunds", null=True
+    )
+    amount = models.DecimalField(max_digits=8, decimal_places=2)
+    reason = models.CharField(max_length=30)
+    note = models.CharField(max_length=500, blank=True, default="")
+    status = models.CharField(
+        max_length=20, choices=CardRefundStatus.choices, default=CardRefundStatus.SUBMITTING
+    )
+    provider = models.CharField(max_length=255)
+    failure_reason = models.TextField(blank=True, default="")
+    plugin_name = models.CharField(max_length=255, null=True, blank=True)
+    succeeded_at = models.DateTimeField(null=True)
 
 
 __exports__ = (
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
     "CreditCardCharge",
     "CreditCardChargeState",
     "PaymentCollection",
