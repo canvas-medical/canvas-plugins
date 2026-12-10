@@ -48,9 +48,9 @@ class RefundCardPayment(_BaseEffect):
     class Meta:
         effect_type = EffectType.REVENUE__CARD_PAYMENT__REFUND
 
-    credit_card_charge_id: str
+    credit_card_charge_id: UUID = Field(strict=False)
     idempotency_key: UUID = Field(strict=False)
-    claim_id: UUID | str | None = None
+    claim_id: UUID | None = Field(default=None, strict=False)
     amount: Decimal | None = Field(default=None, gt=0, decimal_places=2)
     reason: RefundReason = RefundReason.REQUESTED_BY_PATIENT
     note: str | None = Field(default=None, max_length=500)
@@ -85,7 +85,7 @@ class RefundCardPayment(_BaseEffect):
     def values(self) -> dict[str, Any]:
         """Return the values of the RefundCardPayment effect."""
         return {
-            "credit_card_charge_id": self.credit_card_charge_id,
+            "credit_card_charge_id": str(self.credit_card_charge_id),
             "idempotency_key": str(self.idempotency_key),
             "claim_id": str(self.claim_id) if self.claim_id else None,
             "amount": str(self.amount) if self.amount is not None else None,
