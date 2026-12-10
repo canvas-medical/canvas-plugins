@@ -7,6 +7,7 @@ from canvas_sdk.v1.data.questionnaire import (
     InterviewQuerySet,
     InterviewQuestionResponse,
     Questionnaire,
+    QuestionnaireSource,
 )
 from canvas_sdk.value_set.value_set import ValueSet
 
@@ -48,6 +49,15 @@ def test_questionnaire_exposes_the_creating_plugin() -> None:
     assert isinstance(field, models.CharField)
     assert field.max_length == 256
     assert not field.null
+
+
+def test_questionnaire_exposes_how_it_was_created() -> None:
+    """How a questionnaire was created is exposed as a source choice."""
+    field = Questionnaire._meta.get_field("source")
+    assert isinstance(field, models.CharField)
+    assert field.max_length == 32
+    assert not field.null
+    assert field.choices == QuestionnaireSource.choices
 
 
 @pytest.mark.django_db
