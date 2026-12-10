@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v1.35.0 (2026-12-10)
+
+### Documentation
+
+- Deprecate DiagnoseCommand in favor of AssessCommand (KOALA-7500)
+  ([#2073](https://github.com/canvas-medical/canvas-plugins/pull/2073),
+  [`2d93de9`](https://github.com/canvas-medical/canvas-plugins/commit/2d93de93596a35e86979d94ac526136edcca8c9d))
+
+### Features
+
+- **data**: Expose source on Questionnaire (KOALA-9070)
+  ([#2076](https://github.com/canvas-medical/canvas-plugins/pull/2076),
+  [`9ecd7e9`](https://github.com/canvas-medical/canvas-plugins/commit/9ecd7e96fdda9d39cb8592627658c54a69e6a2b0))
+
+
 ## v1.34.0 (2026-12-09)
 
 ### Bug Fixes
