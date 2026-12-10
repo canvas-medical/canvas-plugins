@@ -11,7 +11,14 @@ from pydantic_core import ValidationError
 
 from canvas_generated.messages.effects_pb2 import EffectType
 from canvas_sdk.effects.note.note import Note
-from canvas_sdk.test_utils.factories import AppointmentFactory, NoteFactory, NoteTypeFactory
+from canvas_sdk.test_utils.factories import (
+    AppointmentFactory,
+    ClaimFactory,
+    ClaimQueueFactory,
+    NoteFactory,
+    NoteTypeFactory,
+)
+from canvas_sdk.v1.data.claim import ClaimQueues
 from canvas_sdk.v1.data.note import (
     CurrentNoteStateEvent,
     NoteStates,
@@ -850,9 +857,12 @@ def test_discharge_note_not_inpatient(mock_db_queries: dict[str, MagicMock]) -> 
 def _note_in_state(
     state: NoteStates,
     category: NoteTypeCategories = NoteTypeCategories.ENCOUNTER,
+    is_billable: bool = True,
 ) -> NoteModel:
     """A note of a ``category`` note type whose current state is ``state``."""
-    note = NoteFactory.create(note_type_version=NoteTypeFactory.create(category=category))
+    note = NoteFactory.create(
+        note_type_version=NoteTypeFactory.create(category=category, is_billable=is_billable)
+    )
     CurrentNoteStateEvent.objects.create(note=note, state=state)
     return note
 
@@ -865,11 +875,20 @@ def _note_type_change_errors(note: NoteModel, note_type: NoteType) -> list[str]:
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("state", [NoteStates.NEW, NoteStates.CONVERTED, NoteStates.UNLOCKED])
-def test_note_update_changes_note_type_of_new_checked_in_or_unlocked_note(
+@pytest.mark.parametrize(
+    "state",
+    [
+        NoteStates.NEW,
+        NoteStates.CONVERTED,
+        NoteStates.UNLOCKED,
+        NoteStates.UNDELETED,
+        NoteStates.PUSHED,
+    ],
+)
+def test_note_update_changes_note_type_of_new_checked_in_unlocked_restored_or_pushed_note(
     state: NoteStates,
 ) -> None:
-    """A new, checked-in or unlocked encounter note can change to another encounter type."""
+    """A new, checked-in, unlocked, restored or pushed encounter note can change type."""
     note = _note_in_state(state)
     new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
 
@@ -883,7 +902,6 @@ def test_note_update_changes_note_type_of_new_checked_in_or_unlocked_note(
 @pytest.mark.parametrize(
     ("state", "category"),
     [
-        (NoteStates.PUSHED, NoteTypeCategories.ENCOUNTER),
         (NoteStates.LOCKED, NoteTypeCategories.ENCOUNTER),
         (NoteStates.SIGNED, NoteTypeCategories.ENCOUNTER),
         (NoteStates.DELETED, NoteTypeCategories.ENCOUNTER),
@@ -893,11 +911,11 @@ def test_note_update_changes_note_type_of_new_checked_in_or_unlocked_note(
 def test_note_update_refuses_note_type_change_in_other_states(
     state: NoteStates, category: NoteTypeCategories
 ) -> None:
-    """Pushed, locked, signed and deleted notes, and booked appointments, keep their type."""
+    """Locked, signed and deleted notes, and booked appointments, keep their type."""
     note = _note_in_state(state, category)
     new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER)
 
-    assert "Only a new, checked-in or unlocked note's type can be changed." in (
+    assert "Only a new, checked-in, unlocked, restored or pushed note's type can be changed." in (
         _note_type_change_errors(note, new_type)
     )
 
@@ -917,18 +935,18 @@ def test_note_update_refuses_note_type_change_to_or_from_inpatient(
     note = _note_in_state(NoteStates.NEW, current_category)
     new_type = NoteTypeFactory.create(category=new_category)
 
-    assert _note_type_change_errors(note, new_type) == ["Inpatient notes can't change type."]
+    assert _note_type_change_errors(note, new_type) == ["Only encounter notes can change type."]
 
 
 @pytest.mark.django_db
 def test_note_update_refuses_inactive_note_type() -> None:
     """An inactive note type can't be used."""
     note = _note_in_state(NoteStates.NEW)
-    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_active=False)
+    new_type = NoteTypeFactory.create(
+        category=NoteTypeCategories.ENCOUNTER, is_active=False, name="Telehealth"
+    )
 
-    assert _note_type_change_errors(note, new_type) == [
-        "That note type can't be used for this note."
-    ]
+    assert _note_type_change_errors(note, new_type) == ["The Telehealth note type is inactive."]
 
 
 @pytest.mark.django_db
@@ -936,10 +954,15 @@ def test_note_update_refuses_unscheduleable_note_type_for_note_with_appointment(
     """A note with an appointment needs a scheduleable type, since the appointment takes it."""
     note = _note_in_state(NoteStates.CONVERTED)
     AppointmentFactory.create(note=note, patient=note.patient, provider=note.provider)
-    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_scheduleable=False)
+    new_type = NoteTypeFactory.create(
+        category=NoteTypeCategories.ENCOUNTER, is_scheduleable=False, name="Telehealth"
+    )
 
     assert _note_type_change_errors(note, new_type) == [
-        "That note type can't be used for this note."
+        (
+            "The Telehealth note type isn't scheduleable, and this note has an appointment, which "
+            "would take the same type."
+        )
     ]
 
 
@@ -1024,3 +1047,100 @@ def test_note_create_reads_the_current_version_of_the_note_type() -> None:
     ).create()
 
     assert effect.type == EffectType.CREATE_NOTE
+
+
+SUBMITTED_CLAIM_QUEUES = [
+    ClaimQueues.FILED_AWAITING_RESPONSE,
+    ClaimQueues.REJECTED_NEEDS_REVIEW,
+    ClaimQueues.ADJUDICATED_OPEN_BALANCE,
+    ClaimQueues.PATIENT_BALANCE,
+    ClaimQueues.ZERO_BALANCE,
+]
+
+
+def _billable_note_with_claim_in(queue: ClaimQueues | None) -> NoteModel:
+    """A checked-in note of a billable type with a claim in ``queue`` (no claim for None)."""
+    note = _note_in_state(NoteStates.CONVERTED)
+    if queue is not None:
+        ClaimFactory.create(
+            note=note, current_queue=ClaimQueueFactory.create(queue_sort_ordering=queue)
+        )
+    return note
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("queue", SUBMITTED_CLAIM_QUEUES)
+def test_note_update_refuses_non_billable_type_once_claim_is_submitted(
+    queue: ClaimQueues,
+) -> None:
+    """A submitted claim goes to Trash before its note can become non-billable."""
+    note = _billable_note_with_claim_in(queue)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_billable=False)
+
+    assert _note_type_change_errors(note, new_type) == [
+        (
+            "This note's claim has already been submitted. Move the claim to Trash before changing "
+            "to a non-billable note type."
+        )
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("queue", SUBMITTED_CLAIM_QUEUES)
+def test_note_update_refuses_billable_type_once_claim_is_submitted(queue: ClaimQueues) -> None:
+    """A note whose claim is submitted keeps its billable type."""
+    note = _billable_note_with_claim_in(queue)
+    new_type = NoteTypeFactory.create(category=NoteTypeCategories.ENCOUNTER, is_billable=True)
+
+    assert _note_type_change_errors(note, new_type) == [
+        "This note's claim has already been submitted, so its type can't be changed."
+    ]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("new_type_is_billable", [True, False])
+@pytest.mark.parametrize(
+    "queue",
+    [
+        None,
+        ClaimQueues.APPOINTMENT,
+        ClaimQueues.NEEDS_CLINICIAN_REVIEW,
+        ClaimQueues.NEEDS_CODING_REVIEW,
+        ClaimQueues.QUEUED_FOR_SUBMISSION,
+        ClaimQueues.TRASH,
+    ],
+)
+def test_note_update_allows_type_change_while_claim_is_unsubmitted(
+    queue: ClaimQueues | None, new_type_is_billable: bool
+) -> None:
+    """A claim still in review or in Trash, or no claim at all, doesn't block the change."""
+    note = _billable_note_with_claim_in(queue)
+    new_type = NoteTypeFactory.create(
+        category=NoteTypeCategories.ENCOUNTER, is_billable=new_type_is_billable
+    )
+
+    effect = Note(instance_id=str(note.id), note_type_id=str(new_type.id)).update()
+
+    assert effect.type == EffectType.UPDATE_NOTE
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("new_type_is_billable", [True, False])
+def test_note_update_allows_type_change_of_non_billable_note_with_submitted_claim(
+    new_type_is_billable: bool,
+) -> None:
+    """The submitted-claim rule applies only to a note whose current type is billable."""
+    note = _note_in_state(NoteStates.CONVERTED, is_billable=False)
+    ClaimFactory.create(
+        note=note,
+        current_queue=ClaimQueueFactory.create(
+            queue_sort_ordering=ClaimQueues.FILED_AWAITING_RESPONSE
+        ),
+    )
+    new_type = NoteTypeFactory.create(
+        category=NoteTypeCategories.ENCOUNTER, is_billable=new_type_is_billable
+    )
+
+    effect = Note(instance_id=str(note.id), note_type_id=str(new_type.id)).update()
+
+    assert effect.type == EffectType.UPDATE_NOTE

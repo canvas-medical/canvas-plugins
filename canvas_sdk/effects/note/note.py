@@ -10,12 +10,28 @@ from canvas_sdk.effects import Effect
 from canvas_sdk.effects.note.base import NoteOrAppointmentABC
 from canvas_sdk.effects.note_metadata.base import _NoteMetadata
 from canvas_sdk.v1.data import Appointment as AppointmentModel
+from canvas_sdk.v1.data import Claim, NoteType, Patient, Staff
 from canvas_sdk.v1.data import Note as NoteModel
-from canvas_sdk.v1.data import NoteType, Patient, Staff
+from canvas_sdk.v1.data.claim import ClaimQueues
 from canvas_sdk.v1.data.note import NoteStates, NoteTypeCategories
 
 # The states in which Note.update() can change a note's type.
-NOTE_TYPE_CHANGEABLE_STATES = (NoteStates.NEW, NoteStates.CONVERTED, NoteStates.UNLOCKED)
+NOTE_TYPE_CHANGEABLE_STATES = (
+    NoteStates.NEW,
+    NoteStates.CONVERTED,
+    NoteStates.UNLOCKED,
+    NoteStates.UNDELETED,
+    NoteStates.PUSHED,
+)
+
+# The claim queues of a claim that has been submitted.
+SUBMITTED_CLAIM_QUEUES = (
+    ClaimQueues.FILED_AWAITING_RESPONSE,
+    ClaimQueues.REJECTED_NEEDS_REVIEW,
+    ClaimQueues.ADJUDICATED_OPEN_BALANCE,
+    ClaimQueues.PATIENT_BALANCE,
+    ClaimQueues.ZERO_BALANCE,
+)
 
 TRANSITION_STATE_MATRIX = {
     NoteStates.NEW: [
@@ -260,49 +276,82 @@ class Note(NoteOrAppointmentABC):
                 "current_state__state",
                 "note_type_version__category",
                 "note_type_version__unique_identifier",
+                "note_type_version__is_billable",
             )
             .first()
         )
         # Every version of a note type shares its id; only the current one is undeprecated.
         new_type = (
             NoteType.objects.filter(id=note_type_id, deprecated_at__isnull=True)
-            .values_list("category", "unique_identifier", "is_active", "is_scheduleable")
+            .values_list(
+                "name",
+                "category",
+                "unique_identifier",
+                "is_active",
+                "is_scheduleable",
+                "is_billable",
+            )
             .first()
         )
         if not note or not new_type:
             return []
 
-        note_dbid, state, category, unique_identifier = note
-        new_category, new_unique_identifier, is_active, is_scheduleable = new_type
+        note_dbid, state, category, unique_identifier, is_billable = note
+        name, new_category, new_unique_identifier, is_active, is_scheduleable, new_is_billable = (
+            new_type
+        )
         errors = []
 
         if state not in NOTE_TYPE_CHANGEABLE_STATES:
             errors.append(
                 self._create_error_detail(
                     "value",
-                    "Only a new, checked-in or unlocked note's type can be changed.",
+                    "Only a new, checked-in, unlocked, restored or pushed note's type can be "
+                    "changed.",
                     note_type_id,
                 )
             )
         if category != NoteTypeCategories.ENCOUNTER or new_category != NoteTypeCategories.ENCOUNTER:
             errors.append(
                 self._create_error_detail(
-                    "value", "Inpatient notes can't change type.", note_type_id
+                    "value", "Only encounter notes can change type.", note_type_id
                 )
             )
-        # The note's appointment takes the same type, so it has to be scheduleable.
-        if not is_active or (
-            not is_scheduleable and AppointmentModel.objects.filter(note_id=note_dbid).exists()
-        ):
+        if not is_active:
             errors.append(
                 self._create_error_detail(
-                    "value", "That note type can't be used for this note.", note_type_id
+                    "value", f"The {name} note type is inactive.", note_type_id
+                )
+            )
+        if not is_scheduleable and AppointmentModel.objects.filter(note_id=note_dbid).exists():
+            errors.append(
+                self._create_error_detail(
+                    "value",
+                    f"The {name} note type isn't scheduleable, and this note has an appointment, "
+                    "which would take the same type.",
+                    note_type_id,
                 )
             )
         if new_unique_identifier == unique_identifier:
             errors.append(
                 self._create_error_detail(
                     "value", "The note already has that note type.", note_type_id
+                )
+            )
+        if (
+            is_billable
+            and Claim.objects.filter(
+                note_id=note_dbid, current_queue__queue_sort_ordering__in=SUBMITTED_CLAIM_QUEUES
+            ).exists()
+        ):
+            errors.append(
+                self._create_error_detail(
+                    "value",
+                    "This note's claim has already been submitted, so its type can't be changed."
+                    if new_is_billable
+                    else "This note's claim has already been submitted. Move the claim to Trash "
+                    "before changing to a non-billable note type.",
+                    note_type_id,
                 )
             )
         return errors
