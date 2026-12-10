@@ -12,7 +12,7 @@ from canvas_sdk.test_utils.factories import ClaimFactory, CreditCardChargeFactor
 from canvas_sdk.v1.data import CreditCardCharge
 
 
-def _refund(charge_id: str, *, idempotency_key: Any = None, **kwargs: Any) -> RefundCardPayment:
+def _refund(charge_id: Any, *, idempotency_key: Any = None, **kwargs: Any) -> RefundCardPayment:
     """Build a RefundCardPayment with a fresh key, overridable per test."""
     return RefundCardPayment(
         credit_card_charge_id=charge_id,
@@ -90,33 +90,41 @@ def test_unknown_claim_rejected(charge: CreditCardCharge) -> None:
         _refund(str(charge.id), claim_id=uuid4()).apply()
 
 
+@pytest.mark.parametrize("field", ["credit_card_charge_id", "claim_id"])
+def test_ids_must_be_uuids(field: str) -> None:
+    """An id that isn't a UUID, such as a dbid, is a ValidationError before any lookup."""
+    ids: dict[str, Any] = {"credit_card_charge_id": str(uuid4()), "claim_id": None} | {field: "30"}
+    with pytest.raises(ValidationError, match="valid UUID"):
+        RefundCardPayment(idempotency_key=uuid4(), **ids)
+
+
 def test_reason_must_be_a_refund_reason() -> None:
     """A reason outside RefundReason is rejected at construction."""
     with pytest.raises(ValidationError):
-        _refund("charge-1", reason="changed_mind")
+        _refund(str(uuid4()), reason="changed_mind")
 
 
 @pytest.mark.parametrize("amount", [Decimal(0), Decimal("-1.00"), Decimal("10.005")])
 def test_amount_must_be_positive_with_two_decimals(amount: Decimal) -> None:
     """A non-positive amount, or one with more than two decimals, is rejected."""
     with pytest.raises(ValidationError):
-        _refund("charge-1", amount=amount)
+        _refund(str(uuid4()), amount=amount)
 
 
 def test_note_is_capped_at_500_characters() -> None:
     """A note over 500 characters is rejected."""
-    _refund("charge-1", note="x" * 500)
+    _refund(str(uuid4()), note="x" * 500)
     with pytest.raises(ValidationError):
-        _refund("charge-1", note="x" * 501)
+        _refund(str(uuid4()), note="x" * 501)
 
 
 def test_idempotency_key_accepts_uuid_string() -> None:
     """A UUID-parseable string is coerced to a UUID."""
     key = "12345678-1234-5678-1234-567812345678"
-    assert _refund("charge-1", idempotency_key=key).idempotency_key == UUID(key)
+    assert _refund(str(uuid4()), idempotency_key=key).idempotency_key == UUID(key)
 
 
 def test_idempotency_key_is_required() -> None:
     """Omitting the idempotency key is a validation error."""
     with pytest.raises(ValidationError):
-        RefundCardPayment(credit_card_charge_id="charge-1")  # type: ignore[call-arg]
+        RefundCardPayment(credit_card_charge_id=uuid4())  # type: ignore[call-arg]
