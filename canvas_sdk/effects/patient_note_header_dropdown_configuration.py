@@ -29,6 +29,7 @@ class PatientNoteHeaderDropdownConfiguration(_BaseEffect):
         FAX_NOTE = "fax_note"
         FAX_EVENT_HISTORY = "fax_event_history"
         MOVE_COMMANDS = "move_commands"
+        CHANGE_NOTE_TYPE = "change_note_type"
 
     items: list[Items] = Field(min_length=1)
 
