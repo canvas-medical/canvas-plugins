@@ -1,5 +1,6 @@
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.db.models import QuerySet
 
 from canvas_sdk.v1.data.base import (
     AuditedModel,
@@ -7,6 +8,7 @@ from canvas_sdk.v1.data.base import (
     IdentifiableModel,
     TimestampedModel,
 )
+from canvas_sdk.v1.data.claim import Claim
 
 
 class PostingMethods(models.TextChoices):
@@ -129,6 +131,22 @@ class CardRefund(AuditedModel, IdentifiableModel):
     failure_reason = models.TextField(blank=True, default="")
     plugin_name = models.CharField(max_length=255, null=True, blank=True)
     succeeded_at = models.DateTimeField(null=True)
+
+    @property
+    def claims(self) -> QuerySet[Claim]:
+        """The claims the refund took money back from.
+
+        Once posted, the claims of the refund's own postings, including postings a later reversal
+        entered in error. Before that, the claim of a claim refund, and none for a whole-payment
+        refund.
+        """
+        if self.payment_collection_id is not None:
+            return Claim.objects.filter(
+                postings__payment_collection_id=self.payment_collection_id
+            ).distinct()
+        if self.claim_id is not None:
+            return Claim.objects.filter(dbid=self.claim_id)
+        return Claim.objects.none()
 
 
 __exports__ = (
