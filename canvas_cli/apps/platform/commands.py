@@ -1000,7 +1000,7 @@ def deploy(
     ref: str | None = typer.Option(
         None,
         "--ref",
-        help="Deploy a pushed branch, tag or commit as-is, without pushing.",
+        help="Deploy a pushed branch, tag or full commit SHA as-is, without pushing.",
     ),
     no_push: bool = typer.Option(
         False, "--no-push", help="Deploy the pushed 'main' as-is, without pushing HEAD first."
@@ -1178,7 +1178,7 @@ def deploy(
             branch=branch,
             record_publisher=picked,
         )
-        print(f"To install this commit on an instance: canvas deploy {plugin_dir} --ref {sha[:12]}")
+        print(f"To install this commit on an instance: canvas deploy {plugin_dir} --ref {sha}")
         return
 
     # Resolved before pushing, so a deploy with no clear target moves nothing.
