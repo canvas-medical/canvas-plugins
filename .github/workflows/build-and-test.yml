@@ -71,15 +71,17 @@ jobs:
           retention-days: 5
           if-no-files-found: error
 
+      # Installs the built wheel into a fresh, isolated environment. uv, not
+      # pipx: an unpinned pipx (1.19.3) refuses the runner's shared
+      # /opt/pipx/venvs ("Another account can change /opt/pipx/venvs").
       - name: Test the distribution
         env:
           CUSTOMER_IDENTIFIER: "ci-distribution"
           UV_PYTHON: ${{ matrix.version }}
         run: |
-          umask 022
           uv build
-          uv tool install dist/*.whl
-          "$(uv tool dir --bin)/canvas" --version
+          WHEEL=$(ls dist/*.whl)
+          uvx --isolated --no-cache --from "$WHEEL" canvas --version
           rm -rf dist/
         shell: bash
 
