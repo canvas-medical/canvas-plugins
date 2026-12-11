@@ -266,7 +266,14 @@ from .patient_consent import (
 )
 from .patient_group import PatientGroup, PatientGroupMember
 from .payment_card import PaymentCard
-from .payment_collection import CreditCardCharge, CreditCardChargeState, PaymentCollection
+from .payment_collection import (
+    CardRefund,
+    CardRefundScope,
+    CardRefundStatus,
+    CreditCardCharge,
+    CreditCardChargeState,
+    PaymentCollection,
+)
 from .payor_specific_charge import PayorSpecificCharge
 from .plan import Plan
 from .plugin_command import PluginCommand
@@ -427,6 +434,9 @@ __all__ = __exports__ = (
     "CancelPrescriptionResponse",
     "CancelPrescriptionStatus",
     "CanvasUser",
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
     "CarePlan",
     "CarePlanCoding",
     "CarePlanIntent",
