@@ -1,6 +1,17 @@
 # CHANGELOG
 
 
+## v1.36.0 (2026-12-11)
+
+### Features
+
+- Let Note.update() change the note type of a new, checked-in, unlocked, restored or pushed note
+  ([#2078](https://github.com/canvas-medical/canvas-plugins/pull/2078),
+  [`9becfd4`](https://github.com/canvas-medical/canvas-plugins/commit/9becfd49fed7645e36fca342d26b3bb3ad580333))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
 ## v1.35.0 (2026-12-10)
 
 ### Documentation
