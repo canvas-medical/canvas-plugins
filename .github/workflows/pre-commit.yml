@@ -23,14 +23,10 @@ jobs:
       - uses: ./.github/actions/install-python-and-uv
       - uses: ./.github/actions/install-canvas
 
-      - name: Run the pre-commit hooks
+      # Checks only the files the PR changes, as pre-commit did with --source/--origin.
+      - name: Run the prek hooks
         env:
           CUSTOMER_IDENTIFIER: "ci-pre-commit"
-        uses: pre-commit/action@v3.0.1
-        with:
-          extra_args: >-
-            --all-files
-            --source ${{ steps.set-sha.outputs.base-sha }}
-            --origin ${{ steps.set-sha.outputs.head-sha }}
-            --show-diff-on-failure
-            --color=always
+          BASE_SHA: ${{ steps.set-sha.outputs.base-sha }}
+          HEAD_SHA: ${{ steps.set-sha.outputs.head-sha }}
+        run: uv run --frozen prek run --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA" --show-diff-on-failure --color=always
