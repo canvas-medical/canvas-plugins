@@ -11,6 +11,7 @@ from canvas_sdk.effects import Effect, EffectType
 from canvas_sdk.effects.base import _BaseEffect
 from canvas_sdk.effects.note.base import AppointmentABC
 from canvas_sdk.effects.note.note import APPOINTMENT_TRANSITION_MATRIX
+from canvas_sdk.effects.patient.base import Patient as PatientEffect
 from canvas_sdk.v1.data import Appointment as AppointmentDataModel
 from canvas_sdk.v1.data import AppointmentLabel, NoteType, Patient
 from canvas_sdk.v1.data.note import NoteStates, NoteTypeCategories
@@ -161,7 +162,7 @@ class Appointment(AppointmentABC):
 
     appointment_note_type_id: UUID | str | None = None
     meeting_link: str | None = None
-    patient_id: str | None = None
+    patient_id: str | PatientEffect | None = None
     labels: (
         Annotated[
             set[Annotated[str, Field(min_length=1, max_length=50)]],
@@ -209,7 +210,11 @@ class Appointment(AppointmentABC):
                 )
             )
 
-        if self.patient_id and not Patient.objects.filter(id=self.patient_id).exists():
+        if (
+            self.patient_id
+            and isinstance(self.patient_id, str)
+            and not Patient.objects.filter(id=self.patient_id).exists()
+        ):
             errors.append(
                 self._create_error_detail(
                     "value",
