@@ -2887,6 +2887,122 @@ def test_config_set_on_a_managed_plugin_stores_values_then_configures(
     }
 
 
+def test_config_set_with_no_deploy_stores_values_and_starts_no_deployment(
+    requests_mock: requests_mock_module.Mocker, managed_plugin: None
+) -> None:
+    """--no-deploy stores each value on every target and starts no configure deployment."""
+    for slug in ("acme-staging", "acme-prod"):
+        requests_mock.put(f"{API}/instances/{slug}/plugins/{NAME}/variables/API_URL", json={})
+
+    result = runner.invoke(
+        app,
+        [
+            "config",
+            "set",
+            NAME,
+            "API_URL=https://api.acme.example",
+            "--instance",
+            "acme-staging",
+            "--instance",
+            "acme-prod",
+            "--no-deploy",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    puts = [r for r in requests_mock.request_history if r.method == "PUT"]
+    assert [r.path.split("/")[4] for r in puts] == ["acme-staging", "acme-prod"]
+    assert [r.json() for r in puts] == [{"value": "https://api.acme.example"}] * 2
+    assert not _requests_to(requests_mock, "POST", "/deployments")
+    output = " ".join(result.output.split())
+    assert f"Stored 1 value(s) for {NAME} on acme-staging, acme-prod." in output
+    assert f"They apply on {NAME}'s next deploy." in output
+
+
+@patch("canvas_cli.apps.platform.commands.instance_plugin.update")
+def test_config_set_with_no_deploy_is_refused_for_a_plugin_written_to_the_instance(
+    mock_update: Mock, requests_mock: requests_mock_module.Mocker
+) -> None:
+    """Signed out, values go straight to the instance, so --no-deploy is refused and nothing is
+    written.
+    """
+    result = runner.invoke(app, ["config", "set", NAME, "A=1", "--instance", "one", "--no-deploy"])
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert "--no-deploy" in output
+    assert "not managed by Canvas Platform" in output
+    mock_update.assert_not_called()
+    assert not requests_mock.called
+
+
+@patch("canvas_cli.apps.platform.commands.instance_plugin.update")
+def test_config_set_with_no_deploy_is_refused_for_a_host_platform_never_manages(
+    mock_update: Mock, requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """Signed in, a local --host is written directly and takes effect at once, so --no-deploy
+    is refused and nothing is written.
+    """
+    result = runner.invoke(
+        app, ["config", "set", NAME, "A=1", "--host", "localhost:8000", "--no-deploy"]
+    )
+
+    assert result.exit_code == 2
+    assert "not managed by Canvas Platform" in " ".join(result.output.split())
+    mock_update.assert_not_called()
+    assert not requests_mock.called
+
+
+def test_config_set_with_no_deploy_on_a_managed_plugin_refuses_host_before_storing(
+    requests_mock: requests_mock_module.Mocker, managed_plugin: None
+) -> None:
+    """--host is refused for a managed plugin with --no-deploy too, before any value is stored."""
+    result = runner.invoke(
+        app, ["config", "set", NAME, "A=1", "--host", "acme-staging", "--no-deploy"]
+    )
+
+    assert result.exit_code == 2
+    assert "rather than --host" in " ".join(result.output.split())
+    assert not [r for r in requests_mock.request_history if r.method == "PUT"]
+    assert not _requests_to(requests_mock, "POST", "/deployments")
+
+
+def test_config_set_with_no_deploy_claims_nothing_when_a_target_refuses_the_value(
+    requests_mock: requests_mock_module.Mocker, managed_plugin: None
+) -> None:
+    """A target refusing the value stops the command with Platform's sentence, and nothing says
+    the values apply on the next deploy.
+    """
+    sentence = "You cannot configure plugins on acme-prod."
+    requests_mock.put(f"{API}/instances/acme-staging/plugins/{NAME}/variables/A", json={})
+    requests_mock.put(
+        f"{API}/instances/acme-prod/plugins/{NAME}/variables/A",
+        status_code=403,
+        json={"error": sentence},
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "config",
+            "set",
+            NAME,
+            "A=1",
+            "--instance",
+            "acme-staging",
+            "--instance",
+            "acme-prod",
+            "--no-deploy",
+        ],
+    )
+
+    assert result.exit_code == 1
+    output = " ".join(result.output.split())
+    assert sentence in output
+    assert "next deploy" not in output
+    assert not _requests_to(requests_mock, "POST", "/deployments")
+
+
 def test_config_unset_on_a_managed_plugin_clears_values_then_configures(
     requests_mock: requests_mock_module.Mocker, managed_plugin: None
 ) -> None:
@@ -4768,6 +4884,7 @@ def test_deploy_plugins_by_name_targets_the_only_instance_the_person_can_deploy_
     ("value", "expected"),
     [
         ("acme/kit", "names no version"),
+        ("acme/kit", "or add --ref to deploy a pushed branch, tag or commit"),
         ("acme/kit@~=2.0", "is not an exact version"),
         ("acme/kit@>=2.0", "is not an exact version"),
         ("acme/kit@==2.0.0", "is not an exact version"),
@@ -4796,7 +4913,6 @@ def test_deploy_plugins_by_name_refuses_what_is_not_a_name_and_exact_version(
     ("extra", "named"),
     [
         (["PLUGIN_DIR"], "a plugin folder"),
-        (["--ref", "v1.2.0"], "--ref"),
         (["--no-push"], "--no-push"),
         (["--push-only"], "--push-only"),
         (["--snapshot"], "--snapshot"),
@@ -4817,9 +4933,295 @@ def test_deploy_plugins_by_name_refuses_the_options_that_push_or_name_a_folder(
 
     assert result.exit_code == 2
     output = " ".join(result.output.split())
-    assert "--plugin deploys released versions without pushing" in output
+    assert "--plugin deploys what Canvas Platform already holds, without pushing" in output
     assert named in output
     assert not requests_mock.called
+
+
+@patch("subprocess.run")
+def test_deploy_plugins_at_a_ref_sends_one_deployment_of_each_at_that_ref(
+    mock_run: Mock, api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """With --ref, every --plugin goes out at that ref in one deployment, carrying its
+    publisher only when one is written, and nothing is pushed.
+    """
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "canvas-medical/scribe",
+            "--plugin",
+            "intake",
+            "--ref",
+            "main",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    dispatched = _requests_to(api, "POST", "/deployments")
+    assert len(dispatched) == 1
+    assert dispatched[0].json() == {
+        "action": "deploy",
+        "plugins": [
+            {"name": "scribe", "publisher": "canvas-medical", "ref": "main"},
+            {"name": "intake", "ref": "main"},
+        ],
+        "instances": ["acme-staging"],
+    }
+    assert "Deploying canvas-medical/scribe@main, intake@main to acme-staging…" in result.output
+    assert "Deploy of canvas-medical/scribe@main, intake@main succeeded." in result.output
+    assert not _requests_to(api, "POST", "/orgs/acme/plugins")
+    mock_run.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("acme/kit@1.2.0", "names a version, but --ref deploys every --plugin at that ref"),
+        ("acme/Kit", "does not name a plugin"),
+        ("acme/team/kit", "does not name a plugin"),
+    ],
+)
+def test_deploy_plugins_at_a_ref_refuses_what_is_not_a_bare_name(
+    value: str, expected: str, requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """With --ref, a --plugin naming a version or a malformed name is refused before platform
+    is called.
+    """
+    result = runner.invoke(
+        app, ["deploy", "--plugin", value, "--ref", "main", "--instance", "acme-staging"]
+    )
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert expected in output
+    assert "[<publisher>/]<name> with --ref" in output
+    assert not requests_mock.called
+
+
+def test_deploy_plugins_at_a_ref_refuses_a_plugin_folder(
+    requests_mock: requests_mock_module.Mocker, package: Path, signed_in: None
+) -> None:
+    """A plugin folder beside --plugin and --ref is refused, as it is without --ref."""
+    result = runner.invoke(app, ["deploy", str(package), "--plugin", "acme/kit", "--ref", "main"])
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert "--plugin deploys what Canvas Platform already holds" in output
+    assert "a plugin folder" in output
+    assert not requests_mock.called
+
+
+def test_deploy_several_plugins_at_a_commit_is_refused_before_platform_is_called(
+    requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """Each plugin is its own repository on Platform, so a commit --ref with several --plugin,
+    such as the monorepo commit a --push-only --snapshot came from, is refused up front.
+    """
+    sha = "3f2a9c41d07be5a6c1f08e2d9b4471c3a5e60f12"
+
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "acme__intake",
+            "--plugin",
+            "acme__billing",
+            "--ref",
+            sha,
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert f"--ref {sha[:12]} is a commit" in output
+    assert "a branch or tag they share" in output
+    assert not requests_mock.called
+
+
+def test_deploy_plugins_at_a_ref_one_plugin_lacks_deploys_nothing(
+    api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """When Platform cannot find the ref for one --plugin it refuses the whole deployment,
+    and the CLI prints its sentence and waits on nothing.
+    """
+    api.post(
+        f"{API}/deployments",
+        status_code=400,
+        json={
+            "error": "acme__billing: No branch, tag or commit named 'release-2'.",
+            "code": "ref_not_found",
+        },
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "acme__intake",
+            "--plugin",
+            "acme__billing",
+            "--ref",
+            "release-2",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 1
+    assert "acme__billing: No branch, tag or commit named 'release-2'." in result.output
+    assert _requests_to(api, "POST", "/deployments")[0].json()["plugins"] == [
+        {"name": "acme__intake", "ref": "release-2"},
+        {"name": "acme__billing", "ref": "release-2"},
+    ]
+    assert not _requests_to(api, "GET", "/deployments/6f1c")
+    assert "Deployment 6f1c created." not in result.output
+
+
+def test_deploy_plugins_at_an_empty_ref_is_refused(
+    requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """An empty --ref, such as a CI `--ref "$SHA"` with the variable unset, is refused before
+    platform is called rather than sent as a ref.
+    """
+    result = runner.invoke(
+        app, ["deploy", "--plugin", "acme/kit", "--ref", "", "--instance", "acme-staging"]
+    )
+
+    assert result.exit_code == 2
+    assert "--ref is empty" in " ".join(result.output.split())
+    assert not requests_mock.called
+
+
+@patch("subprocess.run")
+def test_deploy_a_folder_at_an_empty_ref_is_refused(
+    mock_run: Mock, requests_mock: requests_mock_module.Mocker, package: Path, signed_in: None
+) -> None:
+    """A plugin folder with an empty --ref is refused rather than deployed at 'main'."""
+    result = runner.invoke(app, ["deploy", str(package), "--ref", "", "--instance", "acme-staging"])
+
+    assert result.exit_code == 2
+    assert "--ref is empty" in " ".join(result.output.split())
+    assert not requests_mock.called
+    mock_run.assert_not_called()
+
+
+def test_deploy_a_plugin_at_a_commit_sends_the_whole_commit_and_prints_it_shortened(
+    api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """A commit --ref for one --plugin, such as a commit in that plugin's own repository on
+    Platform, reaches Platform whole; only the printed lines shorten it.
+    """
+    sha = "3f2a9c41d07be5a6c1f08e2d9b4471c3a5e60f12"
+
+    result = runner.invoke(
+        app,
+        ["deploy", "--plugin", "acme/scribe", "--ref", sha, "--instance", "acme-staging"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert _requests_to(api, "POST", "/deployments")[0].json()["plugins"] == [
+        {"name": "scribe", "publisher": "acme", "ref": sha},
+    ]
+    assert f"Deploying acme/scribe@{sha[:12]} to acme-staging…" in result.output
+    assert sha not in result.output
+
+
+def test_deploy_plugins_at_a_branch_ref_print_the_whole_branch_name(
+    api: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """Only a commit shortens in the printed lines; a branch or tag name prints whole."""
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "intake",
+            "--ref",
+            "release/2026-12-09",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Deploying intake@release/2026-12-09 to acme-staging…" in result.output
+    assert "Deploy of intake@release/2026-12-09 succeeded." in result.output
+
+
+def test_deploy_a_folder_at_a_branch_ref_prints_the_whole_branch_name(
+    api: requests_mock_module.Mocker, tmp_path: Path, signed_in: None
+) -> None:
+    """A folder deployed at a branch --ref names the whole branch in its Deploying line."""
+    package = _plain_package(tmp_path)
+
+    result = runner.invoke(
+        app,
+        ["deploy", str(package), "--ref", "release/2026-12-09", "--instance", "acme-staging"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Deploying intake@release/2026-12-09 to acme-staging…" in result.output
+
+
+def test_deploy_plugins_at_a_ref_refuses_the_whole_batch_for_one_entry_naming_a_version(
+    requests_mock: requests_mock_module.Mocker, signed_in: None
+) -> None:
+    """One `@version` entry among bare names refuses the batch before any request, so a CI
+    batch with one mistyped entry deploys nothing rather than every other plugin.
+    """
+    result = runner.invoke(
+        app,
+        [
+            "deploy",
+            "--plugin",
+            "acme/scribe",
+            "--plugin",
+            "acme/kit@1.2.0",
+            "--plugin",
+            "intake",
+            "--ref",
+            "main",
+            "--instance",
+            "acme-staging",
+        ],
+    )
+
+    assert result.exit_code == 2
+    assert "--plugin 'acme/kit@1.2.0' names a version" in " ".join(result.output.split())
+    assert not requests_mock.called
+
+
+def test_deploy_together_keeps_a_plugin_named_at_a_ref_once_and_at_that_ref(
+    api: requests_mock_module.Mocker, signed_in: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Yes resends a publisher-less `--plugin forms --ref main` as it was, and adds only the
+    plugins Platform named that it does not hold, so `acme/forms@2.0.0` is not added beside it.
+    """
+    monkeypatch.setattr(git, "interactive", lambda: True)
+    _refused_then_deployed(api)
+
+    result = runner.invoke(
+        app,
+        ["deploy", "--plugin", "forms", "--ref", "main", "--instance", "acme-staging"],
+        input="y\n",
+    )
+
+    assert result.exit_code == 0, result.output
+    posts = _requests_to(api, "POST", "/deployments")
+    assert len(posts) == 2
+    assert posts[1].json()["plugins"] == [
+        {"name": "forms", "ref": "main"},
+        {"name": "scheduling", "version": "2.0.0", "publisher": "acme"},
+    ]
+    assert "Deploy of forms@main, acme/scheduling@2.0.0 succeeded." in result.output
 
 
 def test_deploy_without_a_folder_or_plugin_says_to_name_one(
