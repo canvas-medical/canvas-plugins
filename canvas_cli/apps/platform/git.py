@@ -547,7 +547,9 @@ def push_snapshot(
                 snapshot.toplevel, "rev-parse", "--git-path", "objects", what="git rev-parse"
             ).strip()
         )
-        (work / "objects" / "info" / "alternates").write_text(f"{objects.resolve()}\n")
+        (work / "objects" / "info" / "alternates").write_text(
+            f"{objects.resolve()}\n", encoding="utf-8", newline="\n"
+        )
         for key, value in credential_config(git_url, platform):
             _output(work, "config", "--add", key, value, what=f"Setting {key}")
 
