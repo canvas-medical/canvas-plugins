@@ -1542,15 +1542,15 @@ def test_deploy_snapshot_pushes_only_the_package_and_leaves_the_monorepo_alone(
     assert "is not on any remote branch" in result.stderr
 
 
-def test_deploy_snapshot_pushes_where_text_writes_end_lines_with_crlf(
+def test_deploy_snapshot_pushes_where_a_text_write_of_alternates_ends_in_crlf(
     api: requests_mock_module.Mocker,
     bare: Path,
     monorepo: Path,
     signed_in: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A snapshot pushes on Windows, where a text-mode write ends each line with CRLF unless
-    the caller names the newline.
+    """A snapshot pushes on Windows, where writing the alternates file in text mode ends its
+    line with CRLF unless the caller names the newline.
     """
     write_text = Path.write_text
 
@@ -1561,12 +1561,13 @@ def test_deploy_snapshot_pushes_where_text_writes_end_lines_with_crlf(
         errors: str | None = None,
         newline: str | None = None,
     ) -> int:
+        windows_default = "\r\n" if self.name == "alternates" else None
         return write_text(
             self,
             data,
             encoding=encoding,
             errors=errors,
-            newline="\r\n" if newline is None else newline,
+            newline=windows_default if newline is None else newline,
         )
 
     monkeypatch.setattr(Path, "write_text", windows_write_text)
