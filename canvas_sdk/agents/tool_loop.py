@@ -311,10 +311,11 @@ def run_tool_loop(
         else system
     )
     result = ToolLoopResult(messages=transcript, effects=ctx.setdefault("effects", []))
-    ctx_gateway = ctx.get("gateway")
-    if model and isinstance(ctx_gateway, LLMGateway):
+    # Any gateway with a `with_model`, so a test's FakeGateway follows the model too.
+    with_model = getattr(ctx.get("gateway"), "with_model", None)
+    if model and with_model:
         # A copy, so the caller's context keeps its gateway; the effects list is shared.
-        ctx = {**ctx, "gateway": ctx_gateway.with_model(model)}
+        ctx = {**ctx, "gateway": with_model(model)}
 
     for turn in range(max_turns):
         if on_turn is not None:
