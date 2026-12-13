@@ -1542,6 +1542,42 @@ def test_deploy_snapshot_pushes_only_the_package_and_leaves_the_monorepo_alone(
     assert "is not on any remote branch" in result.stderr
 
 
+def test_deploy_snapshot_pushes_where_a_text_write_of_alternates_ends_in_crlf(
+    api: requests_mock_module.Mocker,
+    bare: Path,
+    monorepo: Path,
+    signed_in: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A snapshot pushes on Windows, where writing the alternates file in text mode ends its
+    line with CRLF unless the caller names the newline.
+    """
+    write_text = Path.write_text
+
+    def windows_write_text(
+        self: Path,
+        data: str,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> int:
+        windows_default = "\r\n" if self.name == "alternates" else None
+        return write_text(
+            self,
+            data,
+            encoding=encoding,
+            errors=errors,
+            newline=windows_default if newline is None else newline,
+        )
+
+    monkeypatch.setattr(Path, "write_text", windows_write_text)
+
+    result = runner.invoke(app, ["deploy", str(monorepo), "--snapshot", "--push-only"])
+
+    assert result.exit_code == 0, result.output
+    assert _git(bare, "ls-tree", "-r", "--name-only", "main") == f"{NAME}/CANVAS_MANIFEST.json"
+
+
 def test_deploy_snapshot_keeps_platform_files_beside_the_package_and_skips_an_unchanged_push(
     api: requests_mock_module.Mocker,
     bare: Path,
