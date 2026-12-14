@@ -680,10 +680,9 @@ def test_manifest_rejects_an_unknown_progress_level(level: object) -> None:
         validate_manifest_file(manifest)
 
 
-# The same cases, under the same ids, are in canvas-medical/platform's
-# `plugins/tests/test_manifest.py`, which checks the copy of these rules Platform
-# enforces when a plugin is pushed. Change both together: a manifest `canvas validate`
-# accepts and a push refuses, or the other way round, is a plugin nobody can publish.
+# Canvas Platform checks a copy of these rules when a plugin is pushed, against the same
+# cases under the same ids. Change both together: a manifest `canvas validate` accepts
+# and a push refuses, or the other way round, is a plugin nobody can publish.
 STUDIO_ACCEPTED: dict[str, Any] = {
     "studio_configure_and_install": {
         "eligible": {"configure_and_install": True, "build": True},
@@ -714,6 +713,7 @@ STUDIO_REFUSED: dict[str, Any] = {
         "current": "build",
     },
     "studio_missing_current": {"eligible": STUDIO_ELIGIBLE},
+    "studio_missing_eligible": {"current": "build"},
     "studio_unknown_key": {"eligible": STUDIO_ELIGIBLE, "current": "build", "owner": "x"},
     "studio_not_object": "build",
     "studio_null": None,

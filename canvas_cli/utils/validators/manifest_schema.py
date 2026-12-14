@@ -551,7 +551,7 @@ manifest_schema = {
             "type": "object",
             "description": (
                 "Which Studio project types this plugin may have and which one it has now. "
-                "Platform checks the same rules in plugins/manifest.py."
+                "Canvas Platform checks the same rules when the plugin is pushed."
             ),
             "additionalProperties": False,
             "required": ["eligible", "current"],
