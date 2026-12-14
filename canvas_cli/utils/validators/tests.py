@@ -678,3 +678,62 @@ def test_manifest_rejects_an_unknown_progress_level(level: object) -> None:
     manifest["components"]["agents"][0]["progress"] = level
     with pytest.raises(ValidationError):
         validate_manifest_file(manifest)
+
+
+# The same cases, under the same ids, are in canvas-medical/platform's
+# `plugins/tests/test_manifest.py`, which checks the copy of these rules Platform
+# enforces when a plugin is pushed. Change both together: a manifest `canvas validate`
+# accepts and a push refuses, or the other way round, is a plugin nobody can publish.
+STUDIO_ACCEPTED: dict[str, Any] = {
+    "studio_configure_and_install": {
+        "eligible": {"configure_and_install": True, "build": True},
+        "current": "configure_and_install",
+    },
+    "studio_build": {
+        "eligible": {"configure_and_install": True, "build": True},
+        "current": "build",
+    },
+    "studio_build_only": {
+        "eligible": {"configure_and_install": False, "build": True},
+        "current": "build",
+    },
+}
+STUDIO_ELIGIBLE: dict[str, Any] = {"configure_and_install": True, "build": True}
+STUDIO_REFUSED: dict[str, Any] = {
+    "studio_unknown_type": {"eligible": STUDIO_ELIGIBLE, "current": "deploy"},
+    "studio_current_not_eligible": {
+        "eligible": {"configure_and_install": True, "build": False},
+        "current": "build",
+    },
+    "studio_eligible_unknown_key": {
+        "eligible": {**STUDIO_ELIGIBLE, "publish": True},
+        "current": "build",
+    },
+    "studio_eligible_not_bool": {
+        "eligible": {"configure_and_install": True, "build": 1},
+        "current": "build",
+    },
+    "studio_missing_current": {"eligible": STUDIO_ELIGIBLE},
+    "studio_unknown_key": {"eligible": STUDIO_ELIGIBLE, "current": "build", "owner": "x"},
+    "studio_not_object": "build",
+    "studio_null": None,
+}
+
+
+@pytest.mark.parametrize("studio", STUDIO_ACCEPTED.values(), ids=STUDIO_ACCEPTED.keys())
+def test_manifest_accepts_studio_block(handler_manifest_example: dict, studio: dict) -> None:
+    """Test that a well-formed studio block validates."""
+    handler_manifest_example["studio"] = studio
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize("studio", STUDIO_REFUSED.values(), ids=STUDIO_REFUSED.keys())
+def test_manifest_rejects_malformed_studio_block(
+    handler_manifest_example: dict, studio: object
+) -> None:
+    """Test that a malformed studio block fails validation, naming studio."""
+    # Refused so a plugin never claims a Studio project type it is not eligible for.
+    handler_manifest_example["studio"] = studio
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert "studio" in str(error.value)

@@ -83,6 +83,7 @@ manifest_schema = {
         "readme": {"type": ["boolean", "string"]},
         "custom_data": {"$ref": "#/$defs/custom_data"},
         "catalog": {"$ref": "#/$defs/catalog"},
+        "studio": {"$ref": "#/$defs/studio"},
         "bundle": {
             "description": (
                 "A bundle carries no code of its own: it names the plugins it is made of in "
@@ -542,6 +543,45 @@ manifest_schema = {
                         "not": {"required": ["token_markup_bps"]},
                         "if": {"required": ["token_based_pricing"]},
                         "then": {"required": ["pricing"]},
+                    },
+                },
+            ],
+        },
+        "studio": {
+            "type": "object",
+            "description": (
+                "Which Studio project types this plugin may have and which one it has now. "
+                "Platform checks the same rules in plugins/manifest.py."
+            ),
+            "additionalProperties": False,
+            "required": ["eligible", "current"],
+            "properties": {
+                "eligible": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["configure_and_install", "build"],
+                    "properties": {
+                        "configure_and_install": {"type": "boolean"},
+                        "build": {"type": "boolean"},
+                    },
+                },
+                "current": {"enum": ["configure_and_install", "build"]},
+            },
+            "allOf": [
+                {
+                    "description": "current 'build' names a type eligible sets true.",
+                    "if": {"properties": {"current": {"const": "build"}}},
+                    "then": {
+                        "properties": {"eligible": {"properties": {"build": {"const": True}}}}
+                    },
+                },
+                {
+                    "description": "current 'configure_and_install' names a type eligible sets true.",
+                    "if": {"properties": {"current": {"const": "configure_and_install"}}},
+                    "then": {
+                        "properties": {
+                            "eligible": {"properties": {"configure_and_install": {"const": True}}}
+                        }
                     },
                 },
             ],
