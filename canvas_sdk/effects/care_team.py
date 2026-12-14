@@ -36,6 +36,9 @@ class CareTeamEffect(Model):
     ) -> Effect:
         """Add a staff member to the patient's care team with the given role.
 
+        Canvas refuses the add when the staff member is already an active member of the
+        patient's care team, or when another active member holds the role.
+
         Args:
             staff_id (str): The staff member's id.
             role_system (str): The care team role's coding system.
