@@ -1,6 +1,21 @@
 # CHANGELOG
 
 
+## v1.36.1 (2026-12-14)
+
+### Bug Fixes
+
+- Print the full commit SHA in the canvas deploy --push-only --ref hint
+  ([#2005](https://github.com/canvas-medical/canvas-plugins/pull/2005),
+  [`df82257`](https://github.com/canvas-medical/canvas-plugins/commit/df82257ff3a739946fa6631fa87850fc8a12a1b9))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- **cli**: Write the snapshot alternates file with LF newlines on Windows
+  ([#2083](https://github.com/canvas-medical/canvas-plugins/pull/2083),
+  [`6bd69e0`](https://github.com/canvas-medical/canvas-plugins/commit/6bd69e04fcac4716b2f070bb12c46199169cec54))
+
+
 ## v1.36.0 (2026-12-11)
 
 ### Features
