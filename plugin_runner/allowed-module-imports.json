@@ -977,12 +977,18 @@
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod",
-    "PostClaimPayment"
+    "PostClaimPayment",
+    "RefundCardPayment",
+    "RefundReason"
   ],
   "canvas_sdk.effects.payment.base": [
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod"
+  ],
+  "canvas_sdk.effects.payment.card_refund": [
+    "RefundCardPayment",
+    "RefundReason"
   ],
   "canvas_sdk.effects.payment.post_claim_payment": [
     "PostClaimPayment"
