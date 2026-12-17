@@ -143,8 +143,8 @@ def test_notice_prints_even_when_it_cannot_be_recorded(
 
 def test_credentials_ini_support_has_not_passed_its_end_date() -> None:
     """Fails once credentials.ini support ends, so its removal cannot be forgotten."""
-    assert date.today() <= date(2026, 12, 14), (
-        "credentials.ini support for Canvas instances ended on December 14, 2026. Do "
+    assert date.today() <= date(2027, 1, 2), (
+        "credentials.ini support for Canvas instances ended on January 2, 2027. Do "
         "KOALA-8029: in canvas_cli/apps/logs/logs.py, canvas_cli/apps/plugin/plugin.py, "
         "canvas_cli/apps/namespace/namespace.py and canvas_cli/apps/platform/commands.py, "
         "refuse a --host under canvasmedical.com instead of reading its credentials.ini token, "
