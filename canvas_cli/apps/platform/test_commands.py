@@ -1692,7 +1692,82 @@ def test_deploy_snapshot_refuses_to_roll_back_a_later_snapshot(
     assert result.exit_code == 1
     assert "would roll the plugin back" in result.output
     assert f"  plugins/{NAME}/handler.py" in result.output
+    assert "--allow-rollback" in result.output
     assert _git(bare, "rev-parse", "main") == deployed
+
+
+def _deploy_a_dev_branch_then_check_out_main(monorepo: Path, bare: Path) -> str:
+    """Deploy a dev branch's snapshot to main, then return to the monorepo's main, which
+    lacks the dev branch's change. Returns the commit main was deployed with.
+    """
+    _git(monorepo, "checkout", "-q", "-b", "dev")
+    _commit_in(monorepo, "handler.py", "x = 1\n")
+    result = runner.invoke(app, ["deploy", str(monorepo), "--snapshot", "--push-only"])
+    assert result.exit_code == 0, result.output
+    _git(monorepo, "checkout", "-q", "main")
+    return _git(bare, "rev-parse", "main")
+
+
+def test_deploy_snapshot_rolls_back_once_confirmed_at_a_terminal(
+    api: requests_mock_module.Mocker,
+    bare: Path,
+    monorepo: Path,
+    signed_in: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At a terminal the person may confirm rolling back a dev branch deployed to main."""
+    _deploy_a_dev_branch_then_check_out_main(monorepo, bare)
+    monkeypatch.setattr(git, "interactive", lambda: True)
+
+    result = runner.invoke(app, ["deploy", str(monorepo), "--snapshot", "--push-only"], input="y\n")
+
+    assert result.exit_code == 0, result.output
+    assert "would roll the plugin back" in result.output
+    assert _git(bare, "rev-parse", f"main:{NAME}") == _git(monorepo, "rev-parse", "HEAD:./")
+
+
+def test_deploy_snapshot_declined_rollback_leaves_main_alone(
+    api: requests_mock_module.Mocker,
+    bare: Path,
+    monorepo: Path,
+    signed_in: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Declining the rollback at the terminal leaves main as it was deployed."""
+    deployed = _deploy_a_dev_branch_then_check_out_main(monorepo, bare)
+    monkeypatch.setattr(git, "interactive", lambda: True)
+
+    result = runner.invoke(app, ["deploy", str(monorepo), "--snapshot", "--push-only"], input="n\n")
+
+    assert result.exit_code == 1
+    assert _git(bare, "rev-parse", "main") == deployed
+
+
+def test_deploy_snapshot_allow_rollback_rolls_back_without_a_terminal(
+    api: requests_mock_module.Mocker, bare: Path, monorepo: Path, signed_in: None
+) -> None:
+    """--allow-rollback rolls main back to HEAD without a prompt, naming the files it rolls
+    back, so a CI run can return main to the monorepo's main after a dev branch deploy.
+    """
+    _deploy_a_dev_branch_then_check_out_main(monorepo, bare)
+
+    result = split_runner.invoke(
+        app, ["deploy", str(monorepo), "--snapshot", "--push-only", "--allow-rollback"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert f"  plugins/{NAME}/handler.py" in result.stderr
+    assert _git(bare, "rev-parse", f"main:{NAME}") == _git(monorepo, "rev-parse", "HEAD:./")
+
+
+def test_deploy_allow_rollback_needs_snapshot(
+    api: requests_mock_module.Mocker, package: Path, signed_in: None
+) -> None:
+    """Only a snapshot runs the rollback check, so --allow-rollback without it is refused."""
+    result = runner.invoke(app, ["deploy", str(package), "--push-only", "--allow-rollback"])
+
+    assert result.exit_code == 2
+    assert "--allow-rollback only applies with --snapshot" in result.output
 
 
 def test_deploy_snapshot_refuses_a_branch_missing_changes_main_was_deployed_with(
