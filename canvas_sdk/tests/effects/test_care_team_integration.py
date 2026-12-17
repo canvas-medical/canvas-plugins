@@ -76,6 +76,7 @@ def install_care_team_plugin(
     with chdir(integration_tests_plugins_dir):
         cli_runner.invoke(app, "init", input=care_team_plugin_name)
 
+    # The class keeps the template's name, which the manifest `canvas init` writes points at.
     handler_code = f"""
 from canvas_sdk.effects import Effect
 from canvas_sdk.effects.care_team import CareTeamEffect
@@ -84,7 +85,7 @@ from canvas_sdk.handlers import BaseHandler
 from canvas_sdk.v1.data import CareTeamMembership
 
 
-class AddCareTeamMemberHandler(BaseHandler):
+class NewOfficeVisitNoteHandler(BaseHandler):
     \"\"\"Make the staff member the patient's lead PCP, freeing the staff member and role first.\"\"\"
 
     RESPONDS_TO = EventType.Name(EventType.ENCOUNTER_CREATED)
