@@ -487,9 +487,9 @@ def test_manifest_accepts_a_compatible_release_pin(version: str) -> None:
     validate_manifest_file(_bundle_manifest(dependencies=[_dependency(version=version)]))
 
 
-@pytest.mark.parametrize("version", [">=2.0.10,<3", "<3,>=2.0.10", ">=1,<2", ">=2.0rc1,<3"])
+@pytest.mark.parametrize("version", [">=2.0.10,<3", ">=1,<2", ">=2.0rc1,<3"])
 def test_manifest_accepts_a_range_pin(version: str) -> None:
-    """One `>=` and one `<` bound, the lower below the upper, is accepted as a pin."""
+    """A `>=` bound then a `<` bound, the lower below the upper, is accepted as a pin."""
     validate_manifest_file(_bundle_manifest(dependencies=[_dependency(version=version)]))
 
 
@@ -511,6 +511,7 @@ def test_manifest_accepts_a_range_pin(version: str) -> None:
         ">=2,<1",
         ">=1,<1",
         ">=1, <2",
+        "<3,>=2.0.10",
         ">=v1,<2",
         ">=1.0.0,<2.*",
         "1.*",

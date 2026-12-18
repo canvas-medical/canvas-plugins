@@ -51,12 +51,12 @@ def normalized_version(version: str) -> str | None:
 
 
 def _is_range_pin(version: str) -> bool:
-    """Whether ``version`` is one ``>=`` and one ``<`` bound in normal form, lower below upper."""
+    """Whether ``version`` is a ``>=`` bound then a ``<`` bound in normal form, lower below upper."""
     try:
         specifiers = [Specifier(part) for part in version.split(",")]
     except InvalidSpecifier:
         return False
-    if sorted(specifier.operator for specifier in specifiers) != ["<", ">="]:
+    if [specifier.operator for specifier in specifiers] != [">=", "<"]:
         return False
     if ",".join(str(specifier) for specifier in specifiers) != version:
         return False
