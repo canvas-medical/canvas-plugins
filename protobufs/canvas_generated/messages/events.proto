@@ -182,6 +182,7 @@ enum EventType {
 
   SURESCRIPTS_ELIGIBILITY_RESPONSE = 320;
   SURESCRIPTS_BENEFITS_RESPONSE = 321;
+  SURESCRIPTS_FORMULARY_RESPONSE = 327;
 
   // Coverage eligibility response events (from the ClaimMD 270/271 check)
 
