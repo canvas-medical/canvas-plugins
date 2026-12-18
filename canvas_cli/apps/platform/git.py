@@ -524,6 +524,7 @@ def push_snapshot(
     *,
     author: tuple[str, str],
     default_branch: str | None = None,
+    allow_rollback: bool = False,
 ) -> str:
     """Commit the snapshot onto ``branch`` of the plugin's repository, push it, and return it.
 
@@ -543,6 +544,7 @@ def push_snapshot(
 
     ``author`` is the name and email the commit carries, set through the
     environment because a CI runner has no git identity of its own.
+    ``allow_rollback`` pushes a snapshot that rolls the plugin back without asking.
     """
     default_branch = default_branch or branch
     with tempfile.TemporaryDirectory(prefix="canvas-snapshot-") as scratch:
@@ -612,6 +614,7 @@ def push_snapshot(
                 root,
                 branch if target_tip else default_branch,
                 default_branch,
+                allow_rollback=allow_rollback,
             )
             print(_output(work, "diff", "--stat", tip, root, what="git diff").rstrip())
 
@@ -666,6 +669,8 @@ def _guard_platform_history(
     root: str,
     branch: str,
     default_branch: str,
+    *,
+    allow_rollback: bool,
 ) -> None:
     """Refuse a snapshot that would undo work on ``branch`` that it does not hold.
 
@@ -677,8 +682,10 @@ def _guard_platform_history(
     A snapshot names the commit it came from. When this checkout has that commit,
     every package file it changed since its common ancestor with HEAD must be
     changed on HEAD's side too; a file HEAD left alone would go back to its older
-    content, rolling the plugin back. A branch deployed and then squash- or
-    rebase-merged passes, because HEAD carries its changes under another commit.
+    content, rolling the plugin back. At a terminal the person may confirm a
+    rollback, and ``allow_rollback`` accepts one without asking; otherwise it is
+    refused. A branch deployed and then squash- or rebase-merged passes, because
+    HEAD carries its changes under another commit.
     A commit that is only tagged names no source commit, so nothing is checked for
     rolling back.
 
@@ -725,14 +732,27 @@ def _guard_platform_history(
                 top, "diff", "--name-only", "-z", base.strip(), snapshot.commit, "--", package
             )
             if missing := sorted(deployed - kept):
-                raise GitError(
+                rollback = (
                     f"{branch} on Canvas Platform was last deployed from {source[:12]}, and HEAD "
                     f"({snapshot.commit[:12]}) lacks its changes to these files, so this deploy "
-                    "would roll the plugin back:\n"
-                    + "\n".join(f"  {path}" for path in missing)
-                    + "\nUpdate this checkout to include them, such as with `git pull`, and run "
-                    "deploy again."
+                    "would roll the plugin back:\n" + "\n".join(f"  {path}" for path in missing)
                 )
+                if allow_rollback:
+                    print(
+                        f"{rollback}\nRolling back, as --allow-rollback asks.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                elif interactive():
+                    print(rollback)
+                    if not typer.confirm("Roll the plugin back to HEAD?", default=False):
+                        raise typer.Abort()
+                else:
+                    raise GitError(
+                        f"{rollback}\nUpdate this checkout to include them, such as with "
+                        "`git pull`, and run deploy again. To roll back on purpose, run deploy "
+                        "at a terminal to confirm, or pass --allow-rollback."
+                    )
 
     if last:
         on_platform = _paths(work, "diff", "--name-only", "-z", last, tip, "--", name)
