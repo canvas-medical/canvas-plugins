@@ -8,6 +8,7 @@ from canvas_sdk.test_utils.factories import (
     CanvasUserFactory,
     ClaimFactory,
     ClaimLineItemFactory,
+    LineItemAllowedFactory,
     LineItemTransferFactory,
     NewLineItemAdjustmentFactory,
     NewLineItemPaymentFactory,
@@ -25,18 +26,35 @@ _TRANSACTION_FACTORIES = [
 @pytest.mark.django_db
 @pytest.mark.parametrize("transaction_factory", _TRANSACTION_FACTORIES, ids=lambda f: f.__name__)
 def test_claim_line_item_is_the_line_the_amount_was_posted_to(transaction_factory: Any) -> None:
-    """claim_line_item is the claim line posted to; billing_line_item is unchanged."""
+    """claim_line_item is the claim line posted to; billing_line_item is that line's charge."""
     charge = BillingLineItemFactory.create(dbid=2002, cpt="99213")
     line_item = ClaimLineItemFactory.create(dbid=1001, billing_line_item=charge)
-    unrelated = BillingLineItemFactory.create(dbid=1001, cpt="NOSHOW")
+    BillingLineItemFactory.create(dbid=1001, cpt="NOSHOW")
 
     created = transaction_factory.create(claim_line_item=line_item)
     transaction = transaction_factory._meta.model.objects.get(dbid=created.dbid)
 
     assert transaction.claim_line_item == line_item
     assert transaction.claim_line_item.claim == transaction.posting.claim
-    assert transaction.claim_line_item.billing_line_item == charge
-    assert transaction.billing_line_item == unrelated
+    assert transaction.billing_line_item == charge
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "transaction_factory",
+    [*_TRANSACTION_FACTORIES, LineItemAllowedFactory],
+    ids=lambda f: f.__name__,
+)
+def test_billing_line_item_is_none_when_the_claim_line_has_no_charge(
+    transaction_factory: Any,
+) -> None:
+    """A transaction on a claim line with no charge reads no billing line item."""
+    line_item = ClaimLineItemFactory.create(billing_line_item=None)
+
+    created = transaction_factory.create(claim_line_item=line_item)
+    transaction = transaction_factory._meta.model.objects.get(dbid=created.dbid)
+
+    assert transaction.billing_line_item is None
 
 
 @pytest.mark.django_db

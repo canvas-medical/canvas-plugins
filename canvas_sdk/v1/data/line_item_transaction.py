@@ -23,9 +23,14 @@ class AbstractLineItemTransaction(TimestampedModel):
     posting = models.ForeignKey(
         "v1.BasePosting", related_name="%(class)ss", on_delete=models.PROTECT
     )
-    # Deprecated: can return an unrelated charge. Use claim_line_item.billing_line_item instead.
+    # The charge the claim line was billed for, which the view reads through the claim line.
+    # None when the claim line has no charge.
     billing_line_item = models.ForeignKey(
-        "v1.BillingLineItem", related_name="%(class)ss", on_delete=models.PROTECT
+        "v1.BillingLineItem",
+        related_name="%(class)ss",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
     )
     # The view aliases billing_line_item_id, which holds a ClaimLineItem id, as claim_line_item_id.
     claim_line_item = models.ForeignKey(
