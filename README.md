@@ -246,7 +246,9 @@ A manifest's `dependencies` name plugins that Canvas Platform installs with it. 
 ```
 
 - An exact PEP 440 version in its normal form, such as `1.16.0`, installs that version. A version written another way, such as `v1.16.0`, is refused with its normal form as the suggestion.
-- A compatible release, `~=` followed by at least two version components, accepts any version in its range: `~=1.16` is 1.16 or later below 2.0, and `~=0.1.1` is 0.1.1 or later below 0.2. Other specifiers (`>=`, `<`, `==`, `!=`, `===`, comma-separated sets, wildcards, `~=1`) are refused.
+- A compatible release, `~=` followed by at least two version components, accepts any version in its range: `~=1.16` is 1.16 or later below 2.0, and `~=0.1.1` is 0.1.1 or later below 0.2.
+- A range, one `>=` bound and one `<` bound separated by a comma, accepts any version from the lower bound up to but not including the upper: `>=2.0.10,<3` is 2.0.10 or later below 3. Each bound is a version in its normal form, and the lower bound sits below the upper.
+- Other specifiers (a lone `>=` or `<`, `>`, `<=`, `==`, `!=`, `===`, any other comma-separated set, wildcards, `~=1`) are refused.
 - A plugin cannot depend on itself (its own name, with no `publisher` in its manifest or the same one), and a dependency's name and publisher appear once.
 - Each dependency must already be on Canvas Platform at a version its pin accepts. Its publisher pushes each release on its own, outside any bundle, with `canvas deploy <plugin> --push-only --snapshot`, which updates the plugin's code and catalog listing without deploying it anywhere.
 - Deploying a plugin or bundle with `dependencies` works like any other deploy: the CLI pushes the plugin and creates one deployment naming it, and Canvas Platform resolves the dependencies and installs them in order. Each target's `wave` is shown when platform reports it.

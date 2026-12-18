@@ -123,9 +123,10 @@ manifest_schema = {
             "description": (
                 "Plugins that must be installed alongside this one, each named by its 'name', "
                 "the slug of the Canvas Platform organization that publishes it as 'publisher', "
-                "and a 'version': one exact version, such as '1.16.0', or a compatible release, "
-                "such as '~=1.16' (1.16 or later, below 2.0). Each must already be on Canvas "
-                "Platform, which resolves and installs them."
+                "and a 'version': one exact version, such as '1.16.0', a compatible release, "
+                "such as '~=1.16' (1.16 or later, below 2.0), or a range, such as '>=2.0.10,<3' "
+                "(2.0.10 or later, below 3). Each must already be on Canvas Platform, which "
+                "resolves and installs them."
             ),
             "type": "array",
             "items": {

@@ -50,15 +50,33 @@ def normalized_version(version: str) -> str | None:
         return None
 
 
+def _is_range_pin(version: str) -> bool:
+    """Whether ``version`` is one ``>=`` and one ``<`` bound in normal form, lower below upper."""
+    try:
+        specifiers = [Specifier(part) for part in version.split(",")]
+    except InvalidSpecifier:
+        return False
+    if sorted(specifier.operator for specifier in specifiers) != ["<", ">="]:
+        return False
+    if ",".join(str(specifier) for specifier in specifiers) != version:
+        return False
+    bounds = {specifier.operator: specifier.version for specifier in specifiers}
+    if any(normalized_version(bound) != bound for bound in bounds.values()):
+        return False
+    return Version(bounds[">="]) < Version(bounds["<"])
+
+
 def is_dependency_version(version: str) -> bool:
     """Whether ``version`` is a pin a dependency accepts.
 
-    That is one exact PEP 440 version in its normal form, such as ``1.16.0``, or a
+    That is one exact PEP 440 version in its normal form, such as ``1.16.0``, a
     compatible release with at least two release components, such as ``~=1.16`` or
-    ``~=0.1.1``.
+    ``~=0.1.1``, or a range of one ``>=`` and one ``<`` bound, such as ``>=2.0.10,<3``.
     """
     if (normalized := normalized_version(version)) is not None:
         return normalized == version
+    if "," in version:
+        return _is_range_pin(version)
     try:
         specifier = Specifier(version)
     except InvalidSpecifier:
@@ -91,8 +109,9 @@ def _refuse_bad_dependencies(manifest_json: dict) -> None:
         if not is_dependency_version(version):
             raise ValidationError(
                 f"dependency {name!r}: {version!r} is not a version a dependency accepts. "
-                "Name one exact version, such as '1.16.0', or a compatible release, such as "
-                "'~=1.16' (1.16 or later, below 2.0) or '~=0.1.1' (0.1.1 or later, below 0.2)."
+                "Name one exact version, such as '1.16.0', a compatible release, such as "
+                "'~=1.16' (1.16 or later, below 2.0) or '~=0.1.1' (0.1.1 or later, below 0.2), "
+                "or a range, such as '>=2.0.10,<3' (2.0.10 or later, below 3)."
             )
         if name == manifest_json.get("name") and manifest_json.get("publisher") in (
             None,

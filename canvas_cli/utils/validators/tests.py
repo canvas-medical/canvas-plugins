@@ -487,6 +487,12 @@ def test_manifest_accepts_a_compatible_release_pin(version: str) -> None:
     validate_manifest_file(_bundle_manifest(dependencies=[_dependency(version=version)]))
 
 
+@pytest.mark.parametrize("version", [">=2.0.10,<3", "<3,>=2.0.10", ">=1,<2", ">=2.0rc1,<3"])
+def test_manifest_accepts_a_range_pin(version: str) -> None:
+    """One `>=` and one `<` bound, the lower below the upper, is accepted as a pin."""
+    validate_manifest_file(_bundle_manifest(dependencies=[_dependency(version=version)]))
+
+
 @pytest.mark.parametrize(
     "version",
     [
@@ -495,8 +501,18 @@ def test_manifest_accepts_a_compatible_release_pin(version: str) -> None:
         "==1.16.0",
         "!=1.16.0",
         "===1.16.0",
-        ">=1,<2",
         "~=1.16,<1.18",
+        ">1,<2",
+        ">=1,<=2",
+        ">=1,!=1.5",
+        "==1,<2",
+        ">=1,>=2",
+        ">=1,<2,<3",
+        ">=2,<1",
+        ">=1,<1",
+        ">=1, <2",
+        ">=v1,<2",
+        ">=1.0.0,<2.*",
         "1.*",
         "==1.*",
         "~=1",
@@ -506,16 +522,17 @@ def test_manifest_accepts_a_compatible_release_pin(version: str) -> None:
     ],
 )
 def test_manifest_refuses_any_other_version_specifier_with_a_clear_sentence(version: str) -> None:
-    """Anything but an exact version or a `~=X.Y` pin is refused with a sentence naming both
-    accepted forms and what `~=` allows.
+    """Anything but an exact version, a `~=X.Y` pin or a `>=X,<Y` range is refused with a
+    sentence naming the three accepted forms and what each allows.
     """
     manifest = _bundle_manifest(dependencies=[_dependency(version=version)])
     with pytest.raises(ValidationError) as error:
         validate_manifest_file(manifest)
     assert error.value.message == (
         f"dependency 'scribe_core': {version!r} is not a version a dependency accepts. "
-        "Name one exact version, such as '1.16.0', or a compatible release, such as "
-        "'~=1.16' (1.16 or later, below 2.0) or '~=0.1.1' (0.1.1 or later, below 0.2)."
+        "Name one exact version, such as '1.16.0', a compatible release, such as "
+        "'~=1.16' (1.16 or later, below 2.0) or '~=0.1.1' (0.1.1 or later, below 0.2), "
+        "or a range, such as '>=2.0.10,<3' (2.0.10 or later, below 3)."
     )
 
 
@@ -536,7 +553,7 @@ BUNDLE_REFUSED: dict[str, dict] = {
         dependencies=[_without(_dependency(), "version")]
     ),
     "dependency-bad-name": _bundle_manifest(dependencies=[_dependency("Scribe-Core")]),
-    "dependency-range": _bundle_manifest(dependencies=[_dependency(version=">=1,<2")]),
+    "dependency-empty-range": _bundle_manifest(dependencies=[_dependency(version=">=2,<1")]),
     "dependency-compatible-release-one-component": _bundle_manifest(
         dependencies=[_dependency(version="~=1")]
     ),
