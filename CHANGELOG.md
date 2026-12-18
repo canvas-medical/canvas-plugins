@@ -1,6 +1,37 @@
 # CHANGELOG
 
 
+## v1.37.0 (2026-12-18)
+
+### Bug Fixes
+
+- Let FakeGateway follow a tool loop's model into a tool's own call
+  ([#2084](https://github.com/canvas-medical/canvas-plugins/pull/2084),
+  [`8acde19`](https://github.com/canvas-medical/canvas-plugins/commit/8acde199520f00b76937fa0eb44858fc4f576ea9))
+
+### Features
+
+- Add care team member effects (KOALA-8755)
+  ([#2050](https://github.com/canvas-medical/canvas-plugins/pull/2050),
+  [`ef04fbd`](https://github.com/canvas-medical/canvas-plugins/commit/ef04fbde87032b8139d17f0d2ee1f683b9e104aa))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- **cli**: Deploy several plugins at one ref, and store config values without deploying (KOALA-9159)
+  ([#2079](https://github.com/canvas-medical/canvas-plugins/pull/2079),
+  [`5cb0c31`](https://github.com/canvas-medical/canvas-plugins/commit/5cb0c3136dea17286069b8bbc1960f27ec758ed5))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Testing
+
+- **cli**: Move the credentials.ini end-date test to January 2, 2027
+  ([#2087](https://github.com/canvas-medical/canvas-plugins/pull/2087),
+  [`c97946e`](https://github.com/canvas-medical/canvas-plugins/commit/c97946e2fb02819f865cd9046a0d315f6bfa3179))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
 ## v1.36.1 (2026-12-14)
 
 ### Bug Fixes
