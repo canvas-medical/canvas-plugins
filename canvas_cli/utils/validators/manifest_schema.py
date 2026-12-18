@@ -446,6 +446,13 @@ manifest_schema = {
                     "minItems": 1,
                     "maxItems": 10,
                     "items": {"$ref": "#/$defs/catalog_pricing_component"},
+                    "contains": {
+                        "description": "At least one component is listed, so the catalog shows what the plugin costs.",
+                        "not": {
+                            "properties": {"unlisted": {"const": True}},
+                            "required": ["unlisted"],
+                        },
+                    },
                 },
                 "vendors": {
                     "description": "The third parties the plugin depends on, and who holds the account with each.",
@@ -551,7 +558,9 @@ manifest_schema = {
                 "One unit Canvas charges for, in the singular, and its price as a string of US "
                 "dollars with at most four decimal places. Tokens are not a unit: an agent's "
                 "token_based_pricing says how they bill. A unit appears once, matched without "
-                "regard to case, which Platform checks at push."
+                "regard to case, which Platform checks at push. An unlisted component is left "
+                "off the catalog and charged only to an organization holding an alternate "
+                "pricing credit that names it."
             ),
             "type": "object",
             "properties": {
@@ -561,6 +570,7 @@ manifest_schema = {
                     "not": {"pattern": r"^\s*[Tt][Oo][Kk][Ee][Nn][Ss]?\s*$"},
                 },
                 "price_per_unit": {"type": "string", "pattern": r"^\d{1,8}(\.\d{1,4})?$"},
+                "unlisted": {"type": "boolean", "default": False},
             },
             "required": ["unit", "price_per_unit"],
             "additionalProperties": False,
