@@ -303,3 +303,84 @@ def test_a_fractional_quantity_to_dispense_is_accepted(value: object) -> None:
     enforces (`canvas_core/commands/definitions/prescribe.py::dispense_quantity_validator`).
     """
     assert PrescribeCommand.model_validate({"quantity_to_dispense": value})
+
+
+FULLSCRIPT_PRODUCT = {
+    "system": "http://fullscript.com",
+    "code": "fullscript-12345",
+    "display": "Magnesium Glycinate 120mg",
+}
+
+
+def test_a_fullscript_product_is_carried_as_the_medication() -> None:
+    """A Fullscript coding reaches the effect in the shape the native search produces."""
+    command = PrescribeCommand(note_uuid=NOTE_UUID, fdb_code=FULLSCRIPT_PRODUCT)
+
+    payload = json.loads(command.originate().payload)
+
+    assert payload["data"]["fdb_code"] == FULLSCRIPT_PRODUCT
+
+
+def test_an_fdb_coding_is_accepted_as_the_medication() -> None:
+    """An FDB code may be given as a coding as well as a bare string."""
+    coding = {"system": "http://www.fdbhealth.com/", "code": "216092"}
+    command = PrescribeCommand(note_uuid=NOTE_UUID, fdb_code=coding)
+
+    assert json.loads(command.originate().payload)["data"]["fdb_code"] == coding
+
+
+def test_a_bare_fdb_code_is_unchanged() -> None:
+    """A string is an FDB code, as it has always been."""
+    command = PrescribeCommand(note_uuid=NOTE_UUID, fdb_code="216092")
+
+    assert json.loads(command.originate().payload)["data"]["fdb_code"] == "216092"
+
+
+def test_a_medication_coding_from_another_system_is_refused() -> None:
+    """Only FDB and Fullscript name something a Prescribe can carry."""
+    command = PrescribeCommand(
+        note_uuid=NOTE_UUID, fdb_code={"system": "UNSTRUCTURED", "code": "fish oil"}
+    )
+
+    with pytest.raises(ValidationError) as caught:
+        command.originate()
+
+    assert "The 'coding.system' field must be" in str(caught.value)
+
+
+def test_a_fullscript_product_needs_its_name() -> None:
+    """The product name is what the chart shows, so a Fullscript coding without one is refused."""
+    command = PrescribeCommand(
+        note_uuid=NOTE_UUID,
+        fdb_code={"system": "http://fullscript.com", "code": "fullscript-12345"},
+    )
+
+    with pytest.raises(ValidationError) as caught:
+        command.originate()
+
+    assert "A Fullscript product needs its 'display'" in str(caught.value)
+
+
+def test_a_fullscript_product_and_a_compound_medication_are_one_too_many() -> None:
+    """A Fullscript product counts as the medication, like an FDB code."""
+    command = PrescribeCommand(
+        note_uuid=NOTE_UUID, fdb_code=FULLSCRIPT_PRODUCT, compound_medication_id="abc"
+    )
+
+    with (
+        patch("canvas_sdk.commands.commands.prescribe.CompoundMedicationModel.objects") as objects,
+        pytest.raises(ValidationError) as caught,
+    ):
+        objects.filter.return_value.exists.return_value = True
+        command.originate()
+
+    assert "Cannot specify multiple medication types" in str(caught.value)
+
+
+@pytest.mark.parametrize("command_cls", [RefillCommand, AdjustPrescriptionCommand])
+def test_refill_and_adjust_prescription_take_only_a_bare_fdb_code(
+    command_cls: type[PrescribeCommand],
+) -> None:
+    """A refill names a medication already on the chart by its FDB code, so a coding is refused."""
+    with pytest.raises(ValidationError):
+        command_cls(note_uuid=NOTE_UUID, fdb_code=FULLSCRIPT_PRODUCT)

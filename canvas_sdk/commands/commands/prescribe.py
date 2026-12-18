@@ -10,7 +10,7 @@ from pydantic_core import InitErrorDetails
 
 from canvas_sdk.commands.base import _ReviewableCommandMixin, _SendableCommandMixin
 from canvas_sdk.commands.commands.assessment_link import _AssessmentLinkedCommand
-from canvas_sdk.commands.constants import ClinicalQuantity
+from canvas_sdk.commands.constants import ClinicalQuantity, CodeSystems, Coding
 from canvas_sdk.effects import Effect
 from canvas_sdk.effects.compound_medications.compound_medication import (
     CompoundMedication as CompoundMedicationEffect,
@@ -55,7 +55,9 @@ class PrescribeCommand(_ReviewableCommandMixin, _SendableCommandMixin, _Assessme
         ALLOWED = "allowed"
         NOT_ALLOWED = "not_allowed"
 
-    fdb_code: str | None = Field(default=None, json_schema_extra={"commands_api_name": "prescribe"})
+    fdb_code: str | Coding | None = Field(
+        default=None, json_schema_extra={"commands_api_name": "prescribe"}
+    )
     icd10_codes: conlist(str, max_length=2) = Field(  # type: ignore[valid-type]
         default=[], json_schema_extra={"commands_api_name": "indications"}
     )
@@ -84,11 +86,33 @@ class PrescribeCommand(_ReviewableCommandMixin, _SendableCommandMixin, _Assessme
 
     def _has_fdb_code(self) -> bool:
         """Check if fdb_code is provided and non-empty."""
+        if isinstance(self.fdb_code, dict):
+            return self.fdb_code["code"].strip() != ""
         return self.fdb_code is not None and self.fdb_code.strip() != ""
+
+    def _get_medication_coding_errors(self) -> list[InitErrorDetails]:
+        """Validate a medication given as a coding: an FDB code or a Fullscript product."""
+        if not isinstance(self.fdb_code, dict):
+            return []
+
+        system = self.fdb_code["system"]
+        if system not in (CodeSystems.FDB, CodeSystems.FULLSCRIPT):
+            message = (
+                f"The 'coding.system' field must be '{CodeSystems.FDB}' "
+                f"or '{CodeSystems.FULLSCRIPT}'."
+            )
+            return [self._create_error_detail("value", message, self.fdb_code)]
+
+        if system == CodeSystems.FULLSCRIPT and not self.fdb_code.get("display", "").strip():
+            message = "A Fullscript product needs its 'display', the product name."
+            return [self._create_error_detail("value", message, self.fdb_code)]
+
+        return []
 
     def _get_error_details(self, method: str) -> list[InitErrorDetails]:
         """Add compound medication and prescription count validation to the base validation."""
         errors = super()._get_error_details(method)
+        errors.extend(self._get_medication_coding_errors())
 
         # Validate that exactly one medication type is provided
         has_fdb_code = self._has_fdb_code()
