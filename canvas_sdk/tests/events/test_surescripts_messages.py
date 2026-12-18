@@ -22,10 +22,16 @@ def test_eligibility_plan_from_dict_full_payload() -> None:
             "rejected": False,
             "reject_reason": None,
             "service_types": ["MEDICAL", "RX"],
+            "copay_id": "COP1",
+            "alternatives_id": "ALT1",
+            "formulary_files": {"FS": "FORM1", "AT": "ALT1", "QL": "COV1"},
         }
     )
 
     assert plan.pbm_name == "Acme PBM"
+    assert plan.copay_id == "COP1"
+    assert plan.alternatives_id == "ALT1"
+    assert plan.formulary_files == {"FS": "FORM1", "AT": "ALT1", "QL": "COV1"}
     assert plan.payer_id == "PAYER1"
     assert plan.member_id == "MEM-42"
     assert plan.plan_network_id == "NET1"
@@ -47,6 +53,9 @@ def test_eligibility_plan_from_dict_minimal_payload() -> None:
     assert plan.group_number is None
     assert plan.drug_formulary_number is None
     assert plan.coverage_id is None
+    assert plan.copay_id is None
+    assert plan.alternatives_id is None
+    assert plan.formulary_files == {}
     assert plan.description is None
     assert plan.rejected is False
     assert plan.reject_reason is None
