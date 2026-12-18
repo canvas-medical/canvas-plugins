@@ -10,7 +10,7 @@ set -e
 #   ./bin/mypy --verbose file1.py file2.py          # Verbose mode
 #   ./bin/mypy -v                                    # Verbose mode for entire project
 #   MYPY_VERBOSE=1 ./bin/mypy                       # Verbose via env var
-#   MYPY_VERBOSE=1 pre-commit run mypy --all-files  # Verbose with pre-commit
+#   MYPY_VERBOSE=1 prek run mypy --all-files        # Verbose with prek
 
 # Parse arguments and check environment
 VERBOSE=false
