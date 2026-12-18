@@ -5,7 +5,7 @@ import contextlib
 import logging
 import os
 import signal
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from plugin_runner.egress import linux
 
@@ -19,15 +19,15 @@ async def run_child(
     *,
     env: Mapping[str, str] | None = None,
     watch: Mapping[str, asyncio.subprocess.Process] | None = None,
+    preexec_fn: Callable[[], None] = linux.die_with_parent,
 ) -> int:
     """Run `command` until it exits, and return its exit status.
 
     The child dies with this process, receives the signals this process does, and is killed
-    when any process in `watch` exits first, since it cannot work without them.
+    when any process in `watch` exits first, since it cannot work without them. `preexec_fn`
+    runs in the child before its exec, and must leave it dying with this process.
     """
-    child = await asyncio.create_subprocess_exec(
-        *command, env=env, preexec_fn=linux.die_with_parent
-    )
+    child = await asyncio.create_subprocess_exec(*command, env=env, preexec_fn=preexec_fn)
     loop = asyncio.get_running_loop()
     for signum in FORWARDED_SIGNALS:
         loop.add_signal_handler(signum, _send_signal, child, signum)

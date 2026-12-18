@@ -3,7 +3,8 @@
 A Unix socket is a file, so it reaches across network namespaces where TCP and UDP cannot.
 Inside the namespace a relay listens on a loopback address and passes everything to a Unix
 socket; outside, a relay listens on that Unix socket and passes everything to the real
-destination.
+destination. The gRPC socket runs the other way: inside, a relay listens on it and passes each
+connection to the runner's loopback port.
 """
 
 import asyncio
@@ -20,6 +21,16 @@ _CHUNK = 64 * 1024
 # The stream protocol drops its reference to a connection's handler when the client side is
 # lost, and the event loop holds tasks only weakly, so running handlers are held here.
 _handlers: set[asyncio.Task[None]] = set()
+
+
+def unix_listener(path: Path, kind: socket.SocketKind) -> socket.socket:
+    """A non-blocking Unix socket of `kind` bound to `path`, listening when it is a stream."""
+    sock = socket.socket(socket.AF_UNIX, kind)
+    sock.bind(str(path))
+    if kind == socket.SOCK_STREAM:
+        sock.listen(128)
+    sock.setblocking(False)
+    return sock
 
 
 def to_tcp(host: str, port: int) -> Connect:
