@@ -236,7 +236,7 @@ $ canvas deploy --plugin [PUBLISHER/]NAME [--plugin ...] --ref REF [OPTIONS]
 
 ### Dependencies and bundles
 
-A manifest's `dependencies` name plugins that Canvas Platform installs with it. Each entry has exactly three keys, all required: `name`, `publisher` (the slug of the organization that publishes it), and `version`, a pin in one of two forms. A plugin with `"bundle": true` is made only of its dependencies and its catalog listing, carries no `components`, `custom_data`, `variables` or `secrets`, and `canvas install` refuses one.
+A manifest's `dependencies` name plugins that Canvas Platform installs with it. Each entry has exactly three keys, all required: `name`, `publisher` (the slug of the organization that publishes it), and `version`, a pin in one of three forms. A plugin with `"bundle": true` is made only of its dependencies and its catalog listing, carries no `components`, `custom_data`, `variables` or `secrets`, and `canvas install` refuses one.
 
 ```json
 "dependencies": [
@@ -246,10 +246,14 @@ A manifest's `dependencies` name plugins that Canvas Platform installs with it. 
 ```
 
 - An exact PEP 440 version in its normal form, such as `1.16.0`, installs that version. A version written another way, such as `v1.16.0`, is refused with its normal form as the suggestion.
-- A compatible release, `~=` followed by at least two version components, accepts any version in its range: `~=1.16` is 1.16 or later below 2.0, and `~=0.1.1` is 0.1.1 or later below 0.2. Other specifiers (`>=`, `<`, `==`, `!=`, `===`, comma-separated sets, wildcards, `~=1`) are refused.
+- A compatible release, `~=` followed by at least two version components, accepts any version in its range: `~=1.16` is 1.16 or later below 2.0, and `~=0.1.1` is 0.1.1 or later below 0.2.
+- A range, a `>=` bound then a `<` bound separated by a comma with no space, accepts any version from the lower bound up to but not including the upper: `>=2.0.10,<3` is 2.0.10 or later below 3. Each bound is a version in its normal form, and the lower bound sits below the upper.
+- Other specifiers (a lone `>=` or `<`, `>`, `<=`, `==`, `!=`, `===`, any other comma-separated set, wildcards, `~=1`) are refused.
 - A plugin cannot depend on itself (its own name, with no `publisher` in its manifest or the same one), and a dependency's name and publisher appear once.
 - Each dependency must already be on Canvas Platform at a version its pin accepts. Its publisher pushes each release on its own, outside any bundle, with `canvas deploy <plugin> --push-only --snapshot`, which updates the plugin's code and catalog listing without deploying it anywhere.
 - Deploying a plugin or bundle with `dependencies` works like any other deploy: the CLI pushes the plugin and creates one deployment naming it, and Canvas Platform resolves the dependencies and installs them in order. Each target's `wave` is shown when platform reports it.
+- A bundle's parts are listed in the catalog only through the bundle: a push refuses a `catalog` block on a plugin a bundle of its publisher names, and a plugin is a part of one bundle at most.
+- Canvas Platform refuses uninstalling a plugin another installed plugin depends on, or disabling it while that plugin is enabled, and enabling a plugin whose dependency is disabled; the CLI prints the next step. Uninstalling a bundle uninstalls the parts from the bundle's own publisher that its newest version names, keeping any part something else installed still depends on.
 
 Versions follow semantic versioning: a compatible pin moves within one major version, and a release that changes the major version is one no existing compatible pin reaches. When two plugins share a dependency, such as two products built on the same core plugin, moving that dependency to a new major means every plugin pinning it moves to a release pinning the new major in the same deployment. `canvas deploy --plugin` does that without a plugin folder or a push, deploying released versions of several plugins in one deployment:
 

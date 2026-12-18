@@ -2615,6 +2615,44 @@ def test_deploy_surfaces_a_refused_dispatch(
     assert "acme-prod is not managed by this platform." in result.output
 
 
+@pytest.mark.parametrize(
+    ("code", "next_step"),
+    [
+        ("dependency_unresolved", "the publisher of the plugin this depends on has to push or"),
+        ("out_of_scope", "deploy with a person's credentials (unset CANVAS_PLATFORM_TOKEN"),
+    ],
+)
+def test_deploy_refusal_prints_platforms_sentence_then_the_next_step(
+    api: requests_mock_module.Mocker, package: Path, signed_in: None, code: str, next_step: str
+) -> None:
+    """A dependency refusal prints platform's sentence first and the next step after it."""
+    sentence = "acme/kit ~=2.0 has no version on main."
+    api.post(f"{API}/deployments", status_code=400, json={"error": sentence, "code": code})
+
+    result = split_runner.invoke(app, ["deploy", str(package), "--instance", "acme-staging"])
+
+    assert result.exit_code == 1
+    assert f"Error: {sentence}\nNext step: {next_step}" in result.stderr
+
+
+def test_deploy_bundle_refusal_prints_only_platforms_sentence(
+    api: requests_mock_module.Mocker, package: Path, signed_in: None
+) -> None:
+    """A `bundle_not_supported` refusal already says what to do, so nothing follows it."""
+    sentence = "kit is a bundle, which is never installed itself."
+    api.post(
+        f"{API}/deployments",
+        status_code=400,
+        json={"error": sentence, "code": "bundle_not_supported"},
+    )
+
+    result = split_runner.invoke(app, ["deploy", str(package), "--instance", "acme-staging"])
+
+    assert result.exit_code == 1
+    assert f"Error: {sentence}" in result.stderr
+    assert "Next step" not in result.stderr
+
+
 def test_deploy_stops_waiting_after_the_timeout(
     api: requests_mock_module.Mocker,
     package: Path,
@@ -3265,6 +3303,28 @@ def test_uninstall_of_a_managed_plugin_dispatches_an_uninstall(
         "plugins": [{"name": NAME, "publisher": "acme"}],
         "instances": ["acme-staging"],
     }
+
+
+def test_uninstall_of_a_plugin_others_need_prints_the_next_step(
+    requests_mock: requests_mock_module.Mocker, managed_plugin: None
+) -> None:
+    """A `dependency_required` refusal prints platform's sentence, then to remove the
+    dependents first.
+    """
+    sentence = f"forms on acme-staging needs {NAME}."
+    requests_mock.post(
+        f"{API}/deployments",
+        status_code=400,
+        json={"error": sentence, "code": "dependency_required"},
+    )
+
+    result = split_runner.invoke(app, ["uninstall", NAME, "--instance", "acme-staging"])
+
+    assert result.exit_code == 1
+    assert (
+        f"Error: {sentence}\nNext step: uninstall or disable the plugins that depend on it "
+        "first, then run this command again."
+    ) in result.stderr
 
 
 @patch("canvas_cli.apps.platform.commands.instance_plugin.uninstall")

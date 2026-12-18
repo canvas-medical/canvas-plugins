@@ -61,6 +61,23 @@ _SKIPPED_BECAUSE = {
     "uninstall": "not installed there",
 }
 
+# What the person does about a deployment refusal, by its code, printed after its sentence.
+_NEXT_STEP = {
+    "dependency_unresolved": (
+        "Next step: the publisher of the plugin this depends on has to push or release a "
+        "version its pin admits. Run this command again once they have."
+    ),
+    "out_of_scope": (
+        f"Next step: deploy with a person's credentials (unset {auth.SERVICE_TOKEN_ENV} and "
+        "run `canvas login`), or, when the deploy depends on other plugins, install those on "
+        "the instance first."
+    ),
+    "dependency_required": (
+        "Next step: uninstall or disable the plugins that depend on it first, then run this "
+        "command again."
+    ),
+}
+
 _INSTANCE_HELP = "Instance slug to target (repeatable)"
 
 
@@ -623,11 +640,14 @@ def _dispatch(
     the command did not name. The request is resent as it was, each entry keeping
     its ref or version, with the named plugins it did not hold added by version.
     Under ``--yes``, without a TTY, or for a request that already named several
-    plugins, the refusal stands.
+    plugins, the refusal stands. Any other refusal with a known code is followed by
+    its next step.
     """
     try:
         deployment = client.create_deployment(action, plugins, instances)
     except PlatformError as refusal:
+        if next_step := _NEXT_STEP.get(refusal.code):
+            refusal.message = f"{refusal.message}\n{next_step}"
         if action != "deploy" or refusal.code != "dependency_conflict" or not refusal.together:
             raise
         refusal.show()
