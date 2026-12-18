@@ -980,7 +980,8 @@
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod",
-    "PostClaimPayment"
+    "PostClaimPayment",
+    "ShareReceiptToPortal"
   ],
   "canvas_sdk.effects.payment.base": [
     "ClaimAllocation",
@@ -989,6 +990,9 @@
   ],
   "canvas_sdk.effects.payment.post_claim_payment": [
     "PostClaimPayment"
+  ],
+  "canvas_sdk.effects.payment.share_receipt_to_portal": [
+    "ShareReceiptToPortal"
   ],
   "canvas_sdk.effects.payment.stored_card_charge": [
     "ChargeStoredCard"

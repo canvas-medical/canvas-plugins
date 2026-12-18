@@ -34,6 +34,12 @@ class Receipt(AuditedModel, IdentifiableModel):
     discount = models.DecimalField(max_digits=8, decimal_places=2, default=Decimal("0.00"))
     template = models.CharField(max_length=250, blank=True, null=True)
     receipt = models.CharField(max_length=255, null=True, blank=True)
+    # Set once, when the receipt is sent to the patient portal by a staff member or a plugin.
+    shared_at = models.DateTimeField(null=True, blank=True)
+    shared_by = models.ForeignKey(
+        "v1.Staff", on_delete=models.DO_NOTHING, null=True, blank=True, related_name="+"
+    )
+    shared_by_plugin = models.CharField(max_length=255, blank=True)
 
     @property
     def receipt_url(self) -> str | None:
