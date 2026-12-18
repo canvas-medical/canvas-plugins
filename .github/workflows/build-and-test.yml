@@ -38,6 +38,23 @@ jobs:
             sudo apparmor_parser --replace /etc/apparmor.d/tinyproxy
           fi
 
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: plugin_runner/egress/go/go.mod
+          cache-dependency-path: plugin_runner/egress/go/go.mod
+
+      # The egress supervisor, built the way home-app's image builds it; the egress test runs
+      # it from PATH. Without cgo, capabilities drop on every thread.
+      - name: Test and build the egress supervisor
+        working-directory: plugin_runner/egress/go
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          go test ./...
+          go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/bin/plugin-runner-egress" .
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       # Run Pytest unit tests via uv.
       - name: Run Pytest unit tests
         env:

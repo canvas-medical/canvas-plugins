@@ -1,7 +1,7 @@
 """Confine the plugin runner's network to an allowlist of hosts.
 
 When `PLUGIN_RUNNER_EGRESS_ALLOWLIST` is set, `python -m plugin_runner.egress -- COMMAND`
-runs the runner in its own user, network, and mount namespaces, whose only interface is
+runs the runner in its own user, network, mount, and PID namespaces, whose only interface is
 loopback. Everything the runner reaches crosses the namespace boundary through a relay over
 a Unix socket:
 
@@ -18,6 +18,7 @@ so it cannot signal or trace tinyproxy and the relays, which run as the same use
 tinyproxy's configuration and filter are hidden from it. A runner started outside the
 launcher refuses to serve while the allowlist is set.
 
-Modules: `config` (what may be reached), `supervisor` (outside), `confine` (inside),
-`relay` (the relays), `process` (running a child), `linux` (the system calls).
+`config` works out what may be reached, from the runner's settings. The supervisor, the
+relays, and the namespace setup are the `plugin-runner-egress` binary, built from the Go
+source in `go/` (see its `main.go`), which the launcher execs.
 """
