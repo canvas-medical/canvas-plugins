@@ -136,6 +136,19 @@ def validate_manifest_file(manifest_json: dict) -> None:
                 f"dependency name {error.instance!r} must be lowercase letters, digits and "
                 "underscores, starting with a letter, at most 256 characters."
             )
+        # A studio block whose `current` names a type `eligible` sets false fails the
+        # `const` on that flag, which jsonschema reports as "True was expected"; Canvas
+        # Platform refuses it with this sentence, so the CLI does too.
+        if (
+            len(error.path) == 3
+            and list(error.path)[:2] == ["studio", "eligible"]
+            and error.validator == "const"
+            and error.instance is False
+        ):
+            kind = error.path[2]
+            raise ValidationError(
+                f"studio.current names {kind}, which studio.eligible.{kind} sets false."
+            )
         # A video in a retired shape gets Canvas Platform's sentence, which says what to write.
         if (
             list(error.path) == ["catalog", "video"]
