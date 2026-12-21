@@ -828,3 +828,96 @@ def test_manifest_rejects_malformed_parent(
     with pytest.raises(ValidationError) as error:
         validate_manifest_file(handler_manifest_example)
     assert says in error.value.message
+
+
+# What a listing offers other organizations. Canvas Platform checks a copy of these rules
+# when a plugin is pushed, against the same ids. Change both together.
+CUSTOMIZE_ONLY: dict[str, Any] = {"install": False, "customize": True}
+OFFERS_BOTH: dict[str, Any] = {"install": True, "customize": True}
+OFFERS_SHAPE = (
+    "catalog offers takes exactly install and customize, each true or false, "
+    'such as {"install": true, "customize": false}.'
+)
+OFFERS_ACCEPTED: dict[str, dict[str, Any]] = {
+    "install_only": {"offers": {"install": True, "customize": False}},
+    "customize_only": {"offers": CUSTOMIZE_ONLY},
+    "both": {"offers": OFFERS_BOTH},
+    "absent": {},
+}
+OFFERS_REFUSED: dict[str, tuple[dict[str, Any], str]] = {
+    "both_false": (
+        {"offers": {"install": False, "customize": False}},
+        "catalog offers sets install and customize both false; set at least one to true.",
+    ),
+    "missing_install": ({"offers": {"customize": True}}, OFFERS_SHAPE),
+    "missing_customize": ({"offers": {"install": True}}, OFFERS_SHAPE),
+    "unknown_key": ({"offers": {**OFFERS_BOTH, "resell": True}}, OFFERS_SHAPE),
+    "not_boolean": ({"offers": {"install": True, "customize": 1}}, OFFERS_SHAPE),
+    "null": ({"offers": None}, OFFERS_SHAPE),
+    "not_an_object": ({"offers": ["install"]}, OFFERS_SHAPE),
+    "with_pricing": (
+        {"offers": OFFERS_BOTH, "pricing": [REPORT]},
+        "catalog offers sets customize true, which a listing with pricing cannot.",
+    ),
+    "with_canvas_managed_vendor": (
+        {
+            "offers": CUSTOMIZE_ONLY,
+            "vendors": [
+                {"name": "Nabla", "relationship": "canvas_managed", "additional_fees": False}
+            ],
+        },
+        "catalog offers sets customize true, which a listing with vendors cannot.",
+    ),
+    "with_self_managed_vendor": (
+        {
+            "offers": OFFERS_BOTH,
+            "vendors": [
+                {"name": "Twilio", "relationship": "self_managed", "additional_fees": True}
+            ],
+        },
+        "catalog offers sets customize true, which a listing with vendors cannot.",
+    ),
+    "with_token_billing": (
+        {**TOKEN_PRICED, "offers": OFFERS_BOTH},
+        "catalog offers sets customize true, which a listing with token_based_pricing true cannot.",
+    ),
+    "on_a_bundle": ({"offers": OFFERS_BOTH}, "A bundle carries no code of its own to customize."),
+}
+
+
+@pytest.mark.parametrize("overrides", OFFERS_ACCEPTED.values(), ids=OFFERS_ACCEPTED.keys())
+def test_manifest_accepts_offers(handler_manifest_example: dict, overrides: dict) -> None:
+    """Test that a listing offering install, customize, both or saying nothing validates."""
+    handler_manifest_example["catalog"] = {**MINIMAL, **overrides}
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize("case", OFFERS_REFUSED)
+def test_manifest_rejects_offers(handler_manifest_example: dict, case: str) -> None:
+    """Test that offers nobody could be given fail validation, naming the field."""
+    # Refused so a listing never offers a copy that is malformed, priced or empty of code.
+    overrides, says = OFFERS_REFUSED[case]
+    manifest = _bundle_manifest() if case == "on_a_bundle" else handler_manifest_example
+    manifest["catalog"] = {**MINIMAL, **overrides}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(manifest)
+    assert error.value.message == says
+
+
+def test_manifest_accepts_a_bundle_offering_install_only() -> None:
+    """Test that a bundle's listing may state the offers it does have."""
+    validate_manifest_file(
+        _bundle_manifest(catalog={**MINIMAL, "offers": OFFERS_ACCEPTED["install_only"]["offers"]})
+    )
+
+
+def test_manifest_accepts_pricing_on_an_install_only_listing(
+    handler_manifest_example: dict,
+) -> None:
+    """Test that a priced listing that offers no copy validates."""
+    handler_manifest_example["catalog"] = {
+        **MINIMAL,
+        "offers": {"install": True, "customize": False},
+        "pricing": [REPORT],
+    }
+    validate_manifest_file(handler_manifest_example)

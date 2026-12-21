@@ -376,6 +376,23 @@ manifest_schema = {
                     "enum": ["publisher", "installer"],
                     "default": "publisher",
                 },
+                "offers": {
+                    "description": (
+                        "What other organizations may do with the plugin: 'install' it, or "
+                        "'customize' their own copy of it. At least one is true, and leaving offers "
+                        "out means install only. 'customize' needs a LICENSE file beside "
+                        "CANVAS_MANIFEST.json (UTF-8, not blank, at most 100 KB), and a listing with "
+                        "no pricing, no vendors and no token_based_pricing true, on a plugin that is "
+                        "not a bundle."
+                    ),
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["install", "customize"],
+                    "properties": {
+                        "install": {"type": "boolean"},
+                        "customize": {"type": "boolean"},
+                    },
+                },
                 "category": {
                     "enum": [
                         "Billing & RCM",

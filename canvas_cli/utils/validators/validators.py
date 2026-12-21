@@ -38,6 +38,42 @@ def _refuse_repeated_names(catalog: object) -> None:
         raise ValidationError("token_markup_bps is a whole number such as 1500, not 1500.0.")
 
 
+def _refuse_unofferable_customize(manifest_json: dict) -> None:
+    """Refuse offers that give nothing, or a copy of a plugin that cannot be copied.
+
+    A priced, vendor-backed or token-billed plugin and a bundle offer no copy. Canvas
+    Platform refuses the push under the same rules.
+
+    Args:
+        manifest_json (dict): A manifest that already passes the schema.
+
+    Returns:
+        None: Raises ``ValidationError`` naming the field when the offers are refused.
+    """
+    catalog: dict = manifest_json.get("catalog") or {}
+    offers: dict[str, bool] | None = catalog.get("offers")
+    if offers is None:
+        return
+    if not offers["install"] and not offers["customize"]:
+        raise ValidationError(
+            "catalog offers sets install and customize both false; set at least one to true."
+        )
+    if not offers["customize"]:
+        return
+    if manifest_json.get("bundle"):
+        raise ValidationError("A bundle carries no code of its own to customize.")
+    billed: tuple[tuple[str, bool], ...] = (
+        ("pricing", "pricing" in catalog),
+        ("vendors", "vendors" in catalog),
+        ("token_based_pricing true", catalog.get("token_based_pricing") is True),
+    )
+    for field, declared in billed:
+        if declared:
+            raise ValidationError(
+                f"catalog offers sets customize true, which a listing with {field} cannot."
+            )
+
+
 def normalized_version(version: str) -> str | None:
     """The PEP 440 normal form of ``version`` as one exact version, or None when it is not one.
 
@@ -159,6 +195,12 @@ def validate_manifest_file(manifest_json: dict) -> None:
                 "catalog video is named by its slug in the Canvas video library, as "
                 '{"library": "chart-chat"}, and the library holds its poster.'
             )
+        # jsonschema's sentences here do not name the field, so this one says what to write.
+        if list(error.path)[:2] == ["catalog", "offers"]:
+            raise ValidationError(
+                "catalog offers takes exactly install and customize, each true or false, "
+                'such as {"install": true, "customize": false}.'
+            )
         if (
             len(error.path) >= 3
             and list(error.path)[:2] == ["catalog", "pricing"]
@@ -181,6 +223,7 @@ def validate_manifest_file(manifest_json: dict) -> None:
             raise error
 
     _refuse_repeated_names(manifest_json.get("catalog"))
+    _refuse_unofferable_customize(manifest_json)
     _refuse_bad_dependencies(manifest_json)
 
     if tag_warnings:

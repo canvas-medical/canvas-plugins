@@ -19,6 +19,7 @@ import requests
 import typer
 from cookiecutter.exceptions import OutputDirExistsException
 from cookiecutter.main import cookiecutter
+from jsonschema import ValidationError
 
 from canvas_cli.apps.auth.utils import get_default_host, get_or_request_api_token
 from canvas_cli.apps.platform.client import PlatformClient, PlatformError
@@ -34,6 +35,7 @@ from plugin_runner.plugin_runner import sandbox_plugin_handlers
 from plugin_runner.sandbox import collect_missing_attribute_reads
 
 ONE_MEGABYTE = 1024 * 1024
+LICENSE_MAX_BYTES = 100 * 1024
 
 
 def plugin_url(host: str, *paths: str) -> str:
@@ -723,6 +725,60 @@ def _find_unresolvable_handlers(
     return unresolvable
 
 
+def _refuse_unusable_license(plugin_dir: Path, manifest_json: dict[str, Any]) -> None:
+    """Refuse a customizable plugin without a LICENSE file another organization can accept.
+
+    The folder is listed to match the name exactly, since a case-insensitive file system
+    opens ``license`` as ``LICENSE``. The manifest's ``license`` string plays no part.
+
+    Args:
+        plugin_dir (Path): The package folder holding CANVAS_MANIFEST.json.
+        manifest_json (dict[str, Any]): A manifest that already passes validation.
+
+    Returns:
+        None: Raises ``ValidationError`` naming the LICENSE file when it is refused.
+    """
+    offers: dict[str, bool] = (manifest_json.get("catalog") or {}).get("offers") or {}
+    if not offers.get("customize"):
+        return
+
+    try:
+        with os.scandir(plugin_dir) as entries:
+            found: os.DirEntry[str] | None = next(
+                (entry for entry in entries if entry.name == "LICENSE"), None
+            )
+    except OSError as error:
+        raise ValidationError(
+            f"The plugin folder could not be listed to find the LICENSE file: {error.strerror}."
+        ) from None
+
+    if found is None:
+        raise ValidationError(
+            "catalog offers sets customize true, so the plugin needs a LICENSE file, "
+            "named exactly LICENSE, beside CANVAS_MANIFEST.json."
+        )
+    if not found.is_file(follow_symlinks=False):
+        raise ValidationError(
+            "The LICENSE file beside CANVAS_MANIFEST.json must be a regular file, "
+            "not a folder or a link."
+        )
+
+    try:
+        with open(found.path, "rb") as license_file:
+            content: bytes = license_file.read(LICENSE_MAX_BYTES + 1)
+    except OSError as error:
+        raise ValidationError(f"The LICENSE file could not be read: {error.strerror}.") from None
+
+    if len(content) > LICENSE_MAX_BYTES:
+        raise ValidationError("The LICENSE file is over 100 KB (102,400 bytes).")
+    try:
+        text: str = content.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValidationError("The LICENSE file is not UTF-8 text.") from None
+    if not text.strip():
+        raise ValidationError("The LICENSE file is blank.")
+
+
 def validate_manifest(
     plugin_name: Path = typer.Argument(..., help="Path to plugin to validate"),
 ) -> None:
@@ -758,6 +814,7 @@ def validate_manifest(
         raise typer.Abort() from None
 
     validate_manifest_file(manifest_json)
+    _refuse_unusable_license(plugin_name, manifest_json)
 
     # Check that every declared handler resolves to a file where the runner
     # will look for it. This catches a misplaced CANVAS_MANIFEST.json (e.g. one
