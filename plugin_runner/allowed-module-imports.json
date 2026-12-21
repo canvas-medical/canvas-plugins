@@ -957,6 +957,12 @@
   "canvas_sdk.effects.patient_note_header_dropdown_configuration": [
     "PatientNoteHeaderDropdownConfiguration"
   ],
+  "canvas_sdk.effects.patient_portal": [
+    "PortalAccessGrant"
+  ],
+  "canvas_sdk.effects.patient_portal.access_grant": [
+    "PortalAccessGrant"
+  ],
   "canvas_sdk.effects.patient_portal.application_configuration": [
     "PatientPortalApplicationConfiguration"
   ],
