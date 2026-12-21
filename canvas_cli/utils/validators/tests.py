@@ -771,3 +771,60 @@ def test_manifest_rejects_studio_current_configure_and_install_not_eligible(
         "studio.current names configure_and_install, which "
         "studio.eligible.configure_and_install sets false."
     )
+
+
+# The plugin a customized plugin was copied from. Canvas Platform writes it, so a copy whose
+# manifest `canvas validate` refuses could not be deployed.
+PARENT: dict[str, Any] = {
+    "name": "provider_availability",
+    "publisher": "canvas",
+    "version": "1.4.2",
+}
+PARENT_ACCEPTED: dict[str, Any] = {
+    "parent_of_an_original": PARENT,
+    "parent_of_a_copy_of_a_copy": {
+        "name": "availability_utilization",
+        "publisher": "acme",
+        "version": "2.0.0",
+        "parent": {**PARENT, "name": "availability_base", "parent": PARENT},
+    },
+    "parent_with_a_legacy_name": {**PARENT, "name": "Provider-Availability"},
+}
+PARENT_REFUSED: dict[str, tuple[Any, str]] = {
+    "parent_missing_publisher": (
+        {"name": "provider_availability", "version": "1.4.2"},
+        "'publisher' is a required property",
+    ),
+    "parent_missing_version": (
+        {"name": "provider_availability", "publisher": "canvas"},
+        "'version' is a required property",
+    ),
+    "parent_unknown_key": ({**PARENT, "sha": "2e19ca7a"}, "'sha' was unexpected"),
+    "parent_blank_name": ({**PARENT, "name": ""}, "'' should be non-empty"),
+    "parent_nested_missing_name": (
+        {**PARENT, "parent": {"publisher": "canvas", "version": "1.0.0"}},
+        "'name' is a required property",
+    ),
+    "parent_nested_null": ({**PARENT, "parent": None}, "None is not of type 'object'"),
+    "parent_not_object": ("provider_availability", "is not of type 'object'"),
+}
+
+
+@pytest.mark.parametrize("parent", PARENT_ACCEPTED.values(), ids=PARENT_ACCEPTED.keys())
+def test_manifest_accepts_parent(handler_manifest_example: dict, parent: dict) -> None:
+    """Test that a well-formed lineage validates, however many plugins it names."""
+    handler_manifest_example["parent"] = parent
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(("parent", "says"), PARENT_REFUSED.values(), ids=PARENT_REFUSED.keys())
+def test_manifest_rejects_malformed_parent(
+    handler_manifest_example: dict,
+    parent: object,
+    says: str,
+) -> None:
+    """Test that a lineage malformed at any level fails validation for the rule it breaks."""
+    handler_manifest_example["parent"] = parent
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert says in error.value.message

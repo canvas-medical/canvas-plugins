@@ -84,6 +84,7 @@ manifest_schema = {
         "custom_data": {"$ref": "#/$defs/custom_data"},
         "catalog": {"$ref": "#/$defs/catalog"},
         "studio": {"$ref": "#/$defs/studio"},
+        "parent": {"$ref": "#/$defs/parent"},
         "bundle": {
             "description": (
                 "A bundle carries no code of its own: it names the plugins it is made of in "
@@ -139,6 +140,23 @@ manifest_schema = {
                 "required": ["name", "publisher", "version"],
                 "additionalProperties": False,
             },
+        },
+        "parent": {
+            "description": (
+                "The plugin this one was copied from when it was customized: its 'name', the "
+                "slug of the Canvas Platform organization that publishes it as 'publisher', and "
+                "the 'version' copied. A parent that is itself a copy carries its own 'parent', "
+                "so the whole lineage reads from one manifest."
+            ),
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1},
+                "publisher": {"type": "string", "minLength": 1},
+                "version": {"type": "string", "minLength": 1},
+                "parent": {"$ref": "#/$defs/parent"},
+            },
+            "required": ["name", "publisher", "version"],
+            "additionalProperties": False,
         },
         "origins": {
             "type": "object",
