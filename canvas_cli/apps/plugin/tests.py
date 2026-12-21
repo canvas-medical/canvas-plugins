@@ -36,7 +36,6 @@ from .plugin import (
 )
 from .plugin import list as plugin_list
 
-
 LICENSE_MISSING = (
     "catalog offers sets customize true, so the plugin needs a LICENSE file, "
     "named exactly LICENSE, beside CANVAS_MANIFEST.json."
