@@ -678,3 +678,153 @@ def test_manifest_rejects_an_unknown_progress_level(level: object) -> None:
     manifest["components"]["agents"][0]["progress"] = level
     with pytest.raises(ValidationError):
         validate_manifest_file(manifest)
+
+
+# Canvas Platform checks a copy of these rules when a plugin is pushed, against the same
+# cases under the same ids. Change both together: a manifest `canvas validate` accepts
+# and a push refuses, or the other way round, is a plugin nobody can publish.
+STUDIO_ACCEPTED: dict[str, Any] = {
+    "studio_configure_and_install": {
+        "eligible": {"configure_and_install": True, "build": True},
+        "current": "configure_and_install",
+    },
+    "studio_build": {
+        "eligible": {"configure_and_install": True, "build": True},
+        "current": "build",
+    },
+    "studio_build_only": {
+        "eligible": {"configure_and_install": False, "build": True},
+        "current": "build",
+    },
+}
+STUDIO_ELIGIBLE: dict[str, Any] = {"configure_and_install": True, "build": True}
+STUDIO_REFUSED: dict[str, tuple[Any, str]] = {
+    "studio_unknown_type": (
+        {"eligible": STUDIO_ELIGIBLE, "current": "deploy"},
+        "'deploy' is not one of ['configure_and_install', 'build']",
+    ),
+    "studio_current_not_eligible": (
+        {"eligible": {"configure_and_install": True, "build": False}, "current": "build"},
+        "studio.current names build, which studio.eligible.build sets false.",
+    ),
+    "studio_eligible_unknown_key": (
+        {"eligible": {**STUDIO_ELIGIBLE, "publish": True}, "current": "build"},
+        "'publish' was unexpected",
+    ),
+    "studio_eligible_not_bool": (
+        {"eligible": {"configure_and_install": True, "build": 1}, "current": "build"},
+        "1 is not of type 'boolean'",
+    ),
+    "studio_missing_current": ({"eligible": STUDIO_ELIGIBLE}, "'current' is a required property"),
+    "studio_missing_eligible": ({"current": "build"}, "'eligible' is a required property"),
+    "studio_unknown_key": (
+        {"eligible": STUDIO_ELIGIBLE, "current": "build", "owner": "x"},
+        "'owner' was unexpected",
+    ),
+    "studio_not_object": ("build", "'build' is not of type 'object'"),
+    "studio_null": (None, "None is not of type 'object'"),
+}
+
+
+@pytest.mark.parametrize("studio", STUDIO_ACCEPTED.values(), ids=STUDIO_ACCEPTED.keys())
+def test_manifest_accepts_studio_block(handler_manifest_example: dict, studio: dict) -> None:
+    """Test that a well-formed studio block validates."""
+    handler_manifest_example["studio"] = studio
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(("studio", "says"), STUDIO_REFUSED.values(), ids=STUDIO_REFUSED.keys())
+def test_manifest_rejects_malformed_studio_block(
+    handler_manifest_example: dict,
+    studio: object,
+    says: str,
+) -> None:
+    """Test that a malformed studio block fails validation for the rule the case breaks."""
+    # Refused so a plugin never claims a Studio project type it is not eligible for.
+    handler_manifest_example["studio"] = studio
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert says in error.value.message
+
+
+def test_manifest_rejects_studio_eligible_that_is_not_an_object(
+    handler_manifest_example: dict,
+) -> None:
+    """Test that a studio block whose eligible is a list fails validation."""
+    handler_manifest_example["studio"] = {"eligible": ["build"], "current": "build"}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert "['build'] is not of type 'object'" in error.value.message
+
+
+def test_manifest_rejects_studio_current_configure_and_install_not_eligible(
+    handler_manifest_example: dict,
+) -> None:
+    """Test that current configure_and_install fails when eligible sets it false."""
+    handler_manifest_example["studio"] = {
+        "eligible": {"configure_and_install": False, "build": True},
+        "current": "configure_and_install",
+    }
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert error.value.message == (
+        "studio.current names configure_and_install, which "
+        "studio.eligible.configure_and_install sets false."
+    )
+
+
+# The plugin a customized plugin was copied from. Canvas Platform writes it, so a copy whose
+# manifest `canvas validate` refuses could not be deployed.
+PARENT: dict[str, Any] = {
+    "name": "provider_availability",
+    "publisher": "canvas",
+    "version": "1.4.2",
+}
+PARENT_ACCEPTED: dict[str, Any] = {
+    "parent_of_an_original": PARENT,
+    "parent_of_a_copy_of_a_copy": {
+        "name": "availability_utilization",
+        "publisher": "acme",
+        "version": "2.0.0",
+        "parent": {**PARENT, "name": "availability_base", "parent": PARENT},
+    },
+    "parent_with_a_legacy_name": {**PARENT, "name": "Provider-Availability"},
+}
+PARENT_REFUSED: dict[str, tuple[Any, str]] = {
+    "parent_missing_publisher": (
+        {"name": "provider_availability", "version": "1.4.2"},
+        "'publisher' is a required property",
+    ),
+    "parent_missing_version": (
+        {"name": "provider_availability", "publisher": "canvas"},
+        "'version' is a required property",
+    ),
+    "parent_unknown_key": ({**PARENT, "sha": "2e19ca7a"}, "'sha' was unexpected"),
+    "parent_blank_name": ({**PARENT, "name": ""}, "'' should be non-empty"),
+    "parent_nested_missing_name": (
+        {**PARENT, "parent": {"publisher": "canvas", "version": "1.0.0"}},
+        "'name' is a required property",
+    ),
+    "parent_nested_null": ({**PARENT, "parent": None}, "None is not of type 'object'"),
+    "parent_not_object": ("provider_availability", "is not of type 'object'"),
+}
+
+
+@pytest.mark.parametrize("parent", PARENT_ACCEPTED.values(), ids=PARENT_ACCEPTED.keys())
+def test_manifest_accepts_parent(handler_manifest_example: dict, parent: dict) -> None:
+    """Test that a well-formed lineage validates, however many plugins it names."""
+    handler_manifest_example["parent"] = parent
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(("parent", "says"), PARENT_REFUSED.values(), ids=PARENT_REFUSED.keys())
+def test_manifest_rejects_malformed_parent(
+    handler_manifest_example: dict,
+    parent: object,
+    says: str,
+) -> None:
+    """Test that a lineage malformed at any level fails validation for the rule it breaks."""
+    handler_manifest_example["parent"] = parent
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert says in error.value.message
