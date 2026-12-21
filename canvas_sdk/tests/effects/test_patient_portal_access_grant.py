@@ -1,9 +1,11 @@
 import datetime
 import json
 import uuid
+from collections.abc import Callable
 
 import pytest
 from pydantic import ValidationError
+from pytest_django.fixtures import DjangoAssertNumQueries
 
 from canvas_sdk.effects import Effect, EffectType
 from canvas_sdk.effects.patient_portal import PortalAccessGrant
@@ -154,3 +156,34 @@ def test_a_loop_over_many_grants_skips_the_one_that_fails() -> None:
         str(last.id),
     ]
     assert refused == [str(ended.id)]
+
+
+@pytest.mark.django_db
+def test_a_malformed_grant_id_makes_no_query(
+    django_assert_num_queries: DjangoAssertNumQueries,
+) -> None:
+    """A malformed id is refused before the grant lookup runs."""
+    with django_assert_num_queries(0), pytest.raises(ValidationError):
+        PortalAccessGrant(grant_id="not-a-uuid", reason="Moved").revoke()
+
+
+@pytest.mark.parametrize(
+    "form",
+    [lambda grant_id: grant_id.hex, lambda grant_id: str(grant_id).upper()],
+    ids=["undashed", "uppercase"],
+)
+@pytest.mark.django_db
+def test_other_uuid_forms_are_sent_in_dashed_lowercase(form: Callable[[uuid.UUID], str]) -> None:
+    """Undashed and uppercase ids are accepted and sent in canonical form."""
+    grant = PortalAccessGrantFactory.create()
+    grant_id = uuid.UUID(str(grant.id))
+
+    effect = PortalAccessGrant(grant_id=form(grant_id), reason="Moved").revoke()
+
+    assert json.loads(effect.payload)["data"]["grant_id"] == str(grant_id)
+
+
+def test_apply_is_not_supported() -> None:
+    """apply() raises, so a plugin can't emit the effect without revoke()'s checks."""
+    with pytest.raises(NotImplementedError, match=r"revoke\(\)"):
+        PortalAccessGrant(grant_id=str(uuid.uuid4()), reason="Moved").apply()
