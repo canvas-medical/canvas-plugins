@@ -1779,6 +1779,21 @@ def test_run_agent_effect_importable_in_sandbox() -> None:
     )
 
 
+def test_portal_access_grant_effect_importable_in_sandbox() -> None:
+    """PortalAccessGrant, the effect that ends a portal access grant, imports in the sandbox."""
+    sandbox = _sandbox_from_code(
+        """
+            from canvas_sdk.effects.patient_portal import PortalAccessGrant
+            result = PortalAccessGrant
+        """
+    )
+
+    scope = sandbox.execute()
+    assert scope["result"] is not None, (
+        "PortalAccessGrant should import from canvas_sdk.effects.patient_portal."
+    )
+
+
 def test_window_expression_import() -> None:
     """Test that Window, RowRange, and ValueRange can be imported from django.db.models."""
     sandbox = _sandbox_from_code(
