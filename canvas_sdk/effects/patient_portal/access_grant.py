@@ -24,8 +24,8 @@ class PortalAccessGrant(_BaseEffect):
 
     @property
     def values(self) -> dict[str, Any]:
-        """The grant's id and the reason."""
-        return {"grant_id": str(self.grant_id), "reason": self.reason}
+        """The grant's id, in dashed lowercase form, and the reason."""
+        return {"grant_id": str(UUID(str(self.grant_id))), "reason": self.reason}
 
     def _grant_errors(self) -> list[InitErrorDetails]:
         try:
@@ -73,6 +73,10 @@ class PortalAccessGrant(_BaseEffect):
                 )
 
         return errors
+
+    def apply(self) -> Effect:
+        """Not supported: ``revoke()`` checks the grant and returns the effect."""
+        raise NotImplementedError("Use PortalAccessGrant.revoke() to end a portal access grant.")
 
     def revoke(self) -> Effect:
         """End one active grant, keeping it as history.
