@@ -2093,8 +2093,12 @@ def _offering_customize(plugin_dir: Path) -> Path:
 
 @pytest.mark.parametrize(
     "content",
-    [b"Copyright acme. You may modify this.", b"x" * 102_400],
-    ids=["text", "exactly_100_kb"],
+    [
+        b"Copyright acme. You may modify this.",
+        b"x" * 102_400,
+        "\ufeffCopyright acme".encode(),
+    ],
+    ids=["text", "exactly_100_kb", "bom_then_text"],
 )
 def test_validate_manifest_customize_with_license(
     plugin_with_manifest: Path, content: bytes
@@ -2116,8 +2120,11 @@ def test_validate_manifest_install_only_needs_no_license(plugin_with_manifest: P
         (b"", "The LICENSE file is blank."),
         (b" \n\t\n", "The LICENSE file is blank."),
         (b"x" * 102_401, "The LICENSE file is over 100 KB (102,400 bytes)."),
+        (b"Copyright\x00acme", "The LICENSE file is not UTF-8 text."),
+        ("Copyright acme".encode("utf-16-le"), "The LICENSE file is not UTF-8 text."),
+        ("\ufeff".encode(), "The LICENSE file is blank."),
     ],
-    ids=["not_utf8", "empty", "whitespace", "over_100_kb"],
+    ids=["not_utf8", "empty", "whitespace", "over_100_kb", "nul", "utf16_no_bom", "bom_only"],
 )
 def test_validate_manifest_refuses_unusable_license(
     plugin_with_manifest: Path, content: bytes, says: str
