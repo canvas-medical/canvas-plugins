@@ -2193,3 +2193,22 @@ def test_validate_manifest_refuses_when_license_cannot_be_checked(
     finally:
         path.chmod(original)
     assert error.value.message == says
+
+
+def test_validate_accepts_a_copy_as_platform_writes_it(cli_runner: CliRunner) -> None:
+    """A copy Canvas Platform makes of another publisher's plugin validates and loads.
+
+    The fixture is Platform's copy of `example-plugins/custom_data_room_booking` for the
+    organization `northside`: renamed package, imports, class path and address, `parent` naming
+    the source, the organization's `studio` block, and the source's data namespace and LICENSE.
+    """
+    name: str = "northside__custom_data_room_booking"
+    root: Path = Path(__file__).parents[3]
+    copy: Path = root / "plugin_runner" / "tests" / "fixtures" / "plugins" / name
+    manifest: dict[str, Any] = json.loads((copy / "CANVAS_MANIFEST.json").read_text())
+
+    result = cli_runner.invoke(app, ["validate", str(copy)])
+
+    assert result.exit_code == 0, result.output
+    assert f"✓ {name}.handlers.room_api:RoomBookingAPI" in result.output
+    assert manifest["parent"]["name"] == "custom_data_room_booking"
