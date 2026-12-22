@@ -382,8 +382,7 @@ manifest_schema = {
                         "'customize' their own copy of it. At least one is true, and leaving offers "
                         "out means install only. 'customize' needs a LICENSE file beside "
                         "CANVAS_MANIFEST.json (UTF-8, not blank, at most 100 KB), and a listing with "
-                        "no pricing, no vendors and no token_based_pricing true, on a plugin that is "
-                        "not a bundle."
+                        "no pricing and no vendors, on a plugin that is not an agent or a bundle."
                     ),
                     "type": "object",
                     "additionalProperties": False,

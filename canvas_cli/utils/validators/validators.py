@@ -38,11 +38,36 @@ def _refuse_repeated_names(catalog: object) -> None:
         raise ValidationError("token_markup_bps is a whole number such as 1500, not 1500.0.")
 
 
+def _refuse_agent_customize(manifest_json: dict) -> None:
+    """Refuse an agent's listing that offers a copy, before the schema asks how its tokens bill.
+
+    An agent either bills its tokens or includes them in a priced unit, and neither can be
+    copied, so a sentence about the billing fields alone would send its publisher in a loop.
+    Runs on a manifest the schema has not checked.
+
+    Args:
+        manifest_json (dict): The manifest as written.
+
+    Returns:
+        None: Raises ``ValidationError`` when an agent's listing sets customize true.
+    """
+    catalog: object = manifest_json.get("catalog")
+    if not isinstance(catalog, dict) or catalog.get("kind") != "agent":
+        return
+    offers: object = catalog.get("offers")
+    if isinstance(offers, dict) and offers.get("customize") is True:
+        raise ValidationError(
+            "catalog offers sets customize true, which an agent's listing cannot, "
+            "whatever its token_based_pricing."
+        )
+
+
 def _refuse_unofferable_customize(manifest_json: dict) -> None:
     """Refuse offers that give nothing, or a copy of a plugin that cannot be copied.
 
-    A priced, vendor-backed or token-billed plugin and a bundle offer no copy. Canvas
-    Platform refuses the push under the same rules.
+    A priced or vendor-backed plugin and a bundle offer no copy, and
+    ``_refuse_agent_customize`` has refused an agent's. Canvas Platform refuses the push
+    under the same rules.
 
     Args:
         manifest_json (dict): A manifest that already passes the schema.
@@ -65,7 +90,6 @@ def _refuse_unofferable_customize(manifest_json: dict) -> None:
     billed: tuple[tuple[str, bool], ...] = (
         ("pricing", "pricing" in catalog),
         ("vendors", "vendors" in catalog),
-        ("token_based_pricing true", catalog.get("token_based_pricing") is True),
     )
     for field, declared in billed:
         if declared:
@@ -147,6 +171,8 @@ def validate_manifest_file(manifest_json: dict) -> None:
             "Warning: 'secrets' is deprecated. Use 'variables' instead, e.g.:\n"
             '  "variables": [{"name": "MY_KEY", "sensitive": true}]'
         )
+
+    _refuse_agent_customize(manifest_json)
 
     validator = validators.validator_for(manifest_schema)(manifest_schema)
     tag_warnings = []
