@@ -882,6 +882,10 @@ OFFERS_REFUSED: dict[str, tuple[dict[str, Any], str]] = {
         {**TOKEN_PRICED, "offers": OFFERS_BOTH},
         "catalog offers sets customize true, which a listing with token_based_pricing true cannot.",
     ),
+    "on_an_agent_without_token_billing": (
+        {**AGENT_LISTING, "offers": OFFERS_BOTH},
+        "'token_based_pricing' is a required property",
+    ),
     "on_a_bundle": ({"offers": OFFERS_BOTH}, "A bundle carries no code of its own to customize."),
 }
 
