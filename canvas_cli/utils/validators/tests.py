@@ -853,6 +853,7 @@ OFFERS_REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     "missing_customize": ({"offers": {"install": True}}, OFFERS_SHAPE),
     "unknown_key": ({"offers": {**OFFERS_BOTH, "resell": True}}, OFFERS_SHAPE),
     "not_boolean": ({"offers": {"install": True, "customize": 1}}, OFFERS_SHAPE),
+    "install_not_boolean": ({"offers": {"install": "yes", "customize": True}}, OFFERS_SHAPE),
     "null": ({"offers": None}, OFFERS_SHAPE),
     "not_an_object": ({"offers": ["install"]}, OFFERS_SHAPE),
     "with_pricing": (
