@@ -1,0 +1,51 @@
+{
+    "sdk_version": "0.1.4",
+    "plugin_version": "0.0.1",
+    "name": "northside__custom_data_room_booking",
+    "description": "Room booking tracker with custom data models",
+    "components": {
+        "handlers": [
+            {
+                "class": "northside__custom_data_room_booking.handlers.room_api:RoomBookingAPI",
+                "description": "API for managing room bookings"
+            }
+        ],
+        "commands": [],
+        "content": [],
+        "effects": [],
+        "views": []
+    },
+    "secrets": [
+        "my-api-key",
+        "namespace_read_write_access_key"
+    ],
+    "custom_data": {
+        "namespace": "custom_data__room_booking",
+        "access": "read_write"
+    },
+    "tags": {},
+    "references": [],
+    "license": "",
+    "diagram": false,
+    "readme": "./README.md",
+    "publisher": "northside",
+    "catalog": {
+        "title": "Room booking",
+        "category": "Operations",
+        "surfaces": [
+            "Background"
+        ]
+    },
+    "studio": {
+        "eligible": {
+            "configure_and_install": true,
+            "build": true
+        },
+        "current": "build"
+    },
+    "parent": {
+        "name": "custom_data_room_booking",
+        "publisher": "canvas",
+        "version": "0.0.1"
+    }
+}
