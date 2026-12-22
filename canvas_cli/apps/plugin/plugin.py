@@ -775,7 +775,11 @@ def _refuse_unusable_license(plugin_dir: Path, manifest_json: dict[str, Any]) ->
         text: str = content.decode("utf-8")
     except UnicodeDecodeError:
         raise ValidationError("The LICENSE file is not UTF-8 text.") from None
-    if not text.strip():
+    # A NUL cannot be saved with an acceptance, and UTF-16 without a byte order mark decodes as
+    # UTF-8 full of them.
+    if "\x00" in text:
+        raise ValidationError("The LICENSE file is not UTF-8 text.")
+    if not text.removeprefix("\ufeff").strip():
         raise ValidationError("The LICENSE file is blank.")
 
 
