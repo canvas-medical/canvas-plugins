@@ -838,6 +838,10 @@ OFFERS_SHAPE = (
     "catalog offers takes exactly install and customize, each true or false, "
     'such as {"install": true, "customize": false}.'
 )
+OFFERS_AGENT = (
+    "catalog offers sets customize true, which an agent's listing cannot, "
+    "whatever its token_based_pricing."
+)
 OFFERS_ACCEPTED: dict[str, dict[str, Any]] = {
     "install_only": {"offers": {"install": True, "customize": False}},
     "customize_only": {"offers": CUSTOMIZE_ONLY},
@@ -880,11 +884,15 @@ OFFERS_REFUSED: dict[str, tuple[dict[str, Any], str]] = {
     ),
     "with_token_billing": (
         {**TOKEN_PRICED, "offers": OFFERS_BOTH},
-        "catalog offers sets customize true, which a listing with token_based_pricing true cannot.",
+        OFFERS_AGENT,
     ),
     "on_an_agent_without_token_billing": (
         {**AGENT_LISTING, "offers": OFFERS_BOTH},
-        "'token_based_pricing' is a required property",
+        OFFERS_AGENT,
+    ),
+    "on_an_agent_with_tokens_included": (
+        {**TOKENS_INCLUDED, "offers": CUSTOMIZE_ONLY},
+        OFFERS_AGENT,
     ),
     "on_a_bundle": ({"offers": OFFERS_BOTH}, "A bundle carries no code of its own to customize."),
 }
