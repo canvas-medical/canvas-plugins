@@ -934,3 +934,39 @@ def test_manifest_accepts_pricing_on_an_install_only_listing(
         "pricing": [REPORT],
     }
     validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(
+    "billing", [TOKEN_PRICED, TOKENS_INCLUDED], ids=["token_priced", "tokens_included"]
+)
+def test_manifest_accepts_an_agent_offering_install_only(
+    handler_manifest_example: dict, billing: dict
+) -> None:
+    """Test that an agent's listing may state that it offers no copy."""
+    handler_manifest_example["catalog"] = {
+        **billing,
+        "offers": {"install": True, "customize": False},
+    }
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(
+    "offers",
+    [["customize"], {"install": True, "customize": 1}],
+    ids=["not_an_object", "not_boolean"],
+)
+def test_manifest_names_the_shape_of_an_agents_malformed_offers(
+    handler_manifest_example: dict, offers: object
+) -> None:
+    """Test that an agent's malformed offers are refused for their shape."""
+    handler_manifest_example["catalog"] = {**TOKEN_PRICED, "offers": offers}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert error.value.message == OFFERS_SHAPE
+
+
+def test_manifest_rejects_a_catalog_that_is_not_an_object(handler_manifest_example: dict) -> None:
+    """Test that a catalog written as a list is a validation error, not a crash."""
+    handler_manifest_example["catalog"] = []
+    with pytest.raises(ValidationError):
+        validate_manifest_file(handler_manifest_example)
