@@ -1,5 +1,6 @@
 from hmac import compare_digest
 from http import HTTPStatus
+from typing import Any
 
 from canvas_sdk.effects import Effect
 from canvas_sdk.effects.simple_api import JSONResponse, Response
@@ -14,7 +15,7 @@ class RoomBookingAPI(SimpleAPI):
 
     PREFIX = ""
 
-    def authenticate(self, credentials: APIKeyCredentials) -> bool:
+    def authenticate(self, credentials: APIKeyCredentials) -> bool:  # type: ignore[override]
         """Validate the request's API key against the stored secret."""
         return compare_digest(credentials.key.encode(), self.secrets["my-api-key"].encode())
 
@@ -57,7 +58,7 @@ class RoomBookingAPI(SimpleAPI):
     @api.post("/rooms")
     def create_room(self) -> list[Response | Effect]:
         """Create a new room. Requires a JSON body with a 'name' field."""
-        body = self.request.json()
+        body: Any = self.request.json()
         name = body.get("name")
         if not name:
             return [JSONResponse({"error": "name is required"}, status_code=HTTPStatus.BAD_REQUEST)]
@@ -174,7 +175,7 @@ class RoomBookingAPI(SimpleAPI):
     @api.post("/bookings")
     def create_booking(self) -> list[Response | Effect]:
         """Create a booking for a room, staff member, and patient at a given time."""
-        body = self.request.json()
+        body: Any = self.request.json()
         room_id = body.get("room_id")
         staff_id = body.get("staff_id")
         patient_id = body.get("patient_id")
