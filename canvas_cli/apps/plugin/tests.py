@@ -2208,7 +2208,7 @@ def test_validate_accepts_a_copy_as_platform_writes_it(cli_runner: CliRunner) ->
     The fixture is Platform's copy of `example-plugins/custom_data_room_booking` for the
     organization `northside`: renamed package, imports, class path and address, `parent` naming
     the source, the organization's `studio` block, and the source's data namespace and LICENSE.
-    Its handler also carries the type annotations mypy needs.
+    It keeps two of the source's routes and the models they load, typed for mypy.
     """
     name: str = "northside__custom_data_room_booking"
     root: Path = Path(__file__).parents[3]
