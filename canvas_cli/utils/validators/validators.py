@@ -38,6 +38,72 @@ def _refuse_repeated_names(catalog: object) -> None:
         raise ValidationError("token_markup_bps is a whole number such as 1500, not 1500.0.")
 
 
+def _refuse_agent_customize(manifest_json: dict) -> None:
+    """Refuse an agent's listing that offers a copy, before the schema asks how its tokens bill.
+
+    An agent either bills its tokens or includes them in a priced unit, and neither can be
+    copied, so a sentence about the billing fields alone would send its publisher in a loop.
+    Runs on a manifest the schema has not checked, so malformed offers are left for the
+    schema to refuse for their shape.
+
+    Args:
+        manifest_json (dict): The manifest as written.
+
+    Returns:
+        None: Raises ``ValidationError`` when an agent's well-formed offers set customize true.
+    """
+    catalog: object = manifest_json.get("catalog")
+    if not isinstance(catalog, dict) or catalog.get("kind") != "agent":
+        return
+    offers: object = catalog.get("offers")
+    if (
+        isinstance(offers, dict)
+        and offers.keys() == {"install", "customize"}
+        and all(isinstance(flag, bool) for flag in offers.values())
+        and offers["customize"]
+    ):
+        raise ValidationError(
+            "catalog offers sets customize true, which an agent's listing cannot, "
+            "whatever its token_based_pricing."
+        )
+
+
+def _refuse_unofferable_customize(manifest_json: dict) -> None:
+    """Refuse offers that give nothing, or a copy of a plugin that cannot be copied.
+
+    A priced or vendor-backed plugin and a bundle offer no copy, and
+    ``_refuse_agent_customize`` has refused an agent's. Canvas Platform refuses the push
+    under the same rules.
+
+    Args:
+        manifest_json (dict): A manifest that already passes the schema.
+
+    Returns:
+        None: Raises ``ValidationError`` naming the field when the offers are refused.
+    """
+    catalog: dict = manifest_json.get("catalog") or {}
+    offers: dict[str, bool] | None = catalog.get("offers")
+    if offers is None:
+        return
+    if not offers["install"] and not offers["customize"]:
+        raise ValidationError(
+            "catalog offers sets install and customize both false; set at least one to true."
+        )
+    if not offers["customize"]:
+        return
+    if manifest_json.get("bundle"):
+        raise ValidationError("A bundle carries no code of its own to customize.")
+    billed: tuple[tuple[str, bool], ...] = (
+        ("pricing", "pricing" in catalog),
+        ("vendors", "vendors" in catalog),
+    )
+    for field, declared in billed:
+        if declared:
+            raise ValidationError(
+                f"catalog offers sets customize true, which a listing with {field} cannot."
+            )
+
+
 def normalized_version(version: str) -> str | None:
     """The PEP 440 normal form of ``version`` as one exact version, or None when it is not one.
 
@@ -112,6 +178,8 @@ def validate_manifest_file(manifest_json: dict) -> None:
             '  "variables": [{"name": "MY_KEY", "sensitive": true}]'
         )
 
+    _refuse_agent_customize(manifest_json)
+
     validator = validators.validator_for(manifest_schema)(manifest_schema)
     tag_warnings = []
     tag_value_warnings = []
@@ -159,6 +227,12 @@ def validate_manifest_file(manifest_json: dict) -> None:
                 "catalog video is named by its slug in the Canvas video library, as "
                 '{"library": "chart-chat"}, and the library holds its poster.'
             )
+        # jsonschema's sentences here do not name the field, so this one says what to write.
+        if list(error.path)[:2] == ["catalog", "offers"]:
+            raise ValidationError(
+                "catalog offers takes exactly install and customize, each true or false, "
+                'such as {"install": true, "customize": false}.'
+            )
         if (
             len(error.path) >= 3
             and list(error.path)[:2] == ["catalog", "pricing"]
@@ -181,6 +255,7 @@ def validate_manifest_file(manifest_json: dict) -> None:
             raise error
 
     _refuse_repeated_names(manifest_json.get("catalog"))
+    _refuse_unofferable_customize(manifest_json)
     _refuse_bad_dependencies(manifest_json)
 
     if tag_warnings:

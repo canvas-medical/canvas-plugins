@@ -1127,7 +1127,8 @@ def deploy(
     manifest line to add instead.
 
     Without --ref or --no-push, deploy first runs the same checks as `canvas
-    validate` and stops on a failure. It then registers the plugin, points the
+    validate`, with the LICENSE and credential checks reading the files it pushes,
+    and stops on a failure. It then registers the plugin, points the
     repository's `origin` at Canvas Platform with a credential helper, commits any
     uncommitted changes after you confirm, pushes HEAD to `main` and deploys that
     commit. A plugin that is not in a git repository yet is offered one.

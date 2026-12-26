@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import shutil
 import tarfile
 from collections.abc import Generator
@@ -11,6 +12,7 @@ from unittest.mock import Mock, mock_open, patch
 import pytest
 import requests
 import typer
+from jsonschema import ValidationError
 from typer.testing import CliRunner
 
 from canvas_cli.main import app
@@ -33,6 +35,14 @@ from .plugin import (
     validate_package,
 )
 from .plugin import list as plugin_list
+
+LICENSE_MISSING = (
+    "catalog offers sets customize true, so the plugin needs a LICENSE file, "
+    "named exactly LICENSE, beside CANVAS_MANIFEST.json."
+)
+LICENSE_NOT_REGULAR = (
+    "The LICENSE file beside CANVAS_MANIFEST.json must be a regular file, not a folder or a link."
+)
 
 
 def test_validate_package_unexistant_path() -> None:
@@ -2058,3 +2068,155 @@ def test_validate_plugin_loads_refuses_an_approval_that_names_no_tool(
 
     assert exc_info.value.exit_code == 1
     assert "tools.approve names no tool: '@task_write'" in capsys.readouterr().out
+
+
+def _offering_customize(plugin_dir: Path) -> Path:
+    """Declare on the plugin's listing that other organizations may customize it.
+
+    Args:
+        plugin_dir (Path): The package folder holding CANVAS_MANIFEST.json.
+
+    Returns:
+        Path: The same package folder.
+    """
+    manifest_file: Path = plugin_dir / "CANVAS_MANIFEST.json"
+    manifest: dict[str, Any] = json.loads(manifest_file.read_text())
+    manifest["catalog"] = {
+        "title": "Portal",
+        "category": "Patient engagement",
+        "surfaces": ["Background"],
+        "offers": {"install": True, "customize": True},
+    }
+    manifest_file.write_text(json.dumps(manifest))
+    return plugin_dir
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"Copyright acme. You may modify this.",
+        b"x" * 102_400,
+        "\ufeffCopyright acme".encode(),
+    ],
+    ids=["text", "exactly_100_kb", "bom_then_text"],
+)
+def test_validate_manifest_customize_with_license(
+    plugin_with_manifest: Path, content: bytes
+) -> None:
+    """A customizable plugin with a readable LICENSE file validates."""
+    (plugin_with_manifest / "LICENSE").write_bytes(content)
+    validate_manifest(_offering_customize(plugin_with_manifest))
+
+
+def test_validate_manifest_install_only_needs_no_license(plugin_with_manifest: Path) -> None:
+    """A plugin that offers no copy validates with no LICENSE file, as one without offers does."""
+    validate_manifest(plugin_with_manifest)
+
+
+@pytest.mark.parametrize(
+    ("content", "says"),
+    [
+        (b"\xff\xfe\x00L", "The LICENSE file is not UTF-8 text."),
+        (b"", "The LICENSE file is blank."),
+        (b" \n\t\n", "The LICENSE file is blank."),
+        (b"x" * 102_401, "The LICENSE file is over 100 KB (102,400 bytes)."),
+        (b"Copyright\x00acme", "The LICENSE file is not UTF-8 text."),
+        ("Copyright acme".encode("utf-16-le"), "The LICENSE file is not UTF-8 text."),
+        ("\ufeff".encode(), "The LICENSE file is blank."),
+    ],
+    ids=["not_utf8", "empty", "whitespace", "over_100_kb", "nul", "utf16_no_bom", "bom_only"],
+)
+def test_validate_manifest_refuses_unusable_license(
+    plugin_with_manifest: Path, content: bytes, says: str
+) -> None:
+    """A LICENSE file nobody can read and accept is refused."""
+    # Refused because this text is what a customer accepts before taking a copy.
+    (plugin_with_manifest / "LICENSE").write_bytes(content)
+    with pytest.raises(ValidationError) as error:
+        validate_manifest(_offering_customize(plugin_with_manifest))
+    assert error.value.message == says
+
+
+@pytest.mark.parametrize("name", [None, "license", "LICENSE.md"])
+def test_validate_manifest_refuses_missing_license(
+    plugin_with_manifest: Path, name: str | None
+) -> None:
+    """Only a file named exactly LICENSE counts, whatever the file system does with case."""
+    # Refused because Platform looks the file up by its exact name.
+    if name:
+        (plugin_with_manifest / name).write_text("Copyright acme.")
+    with pytest.raises(ValidationError) as error:
+        validate_manifest(_offering_customize(plugin_with_manifest))
+    assert error.value.message == LICENSE_MISSING
+
+
+def test_validate_manifest_refuses_license_folder(plugin_with_manifest: Path) -> None:
+    """A folder named LICENSE is not a license."""
+    # Refused because there is no text to show.
+    (plugin_with_manifest / "LICENSE").mkdir()
+    with pytest.raises(ValidationError) as error:
+        validate_manifest(_offering_customize(plugin_with_manifest))
+    assert error.value.message == LICENSE_NOT_REGULAR
+
+
+def test_validate_manifest_refuses_license_symlink(
+    plugin_with_manifest: Path, tmp_path: Path
+) -> None:
+    """A symlinked LICENSE is refused even when its target is readable text."""
+    # Refused because a push sends the link, not the text it points at.
+    (tmp_path / "shared_license").write_text("Copyright acme.")
+    (plugin_with_manifest / "LICENSE").symlink_to(tmp_path / "shared_license")
+    with pytest.raises(ValidationError) as error:
+        validate_manifest(_offering_customize(plugin_with_manifest))
+    assert error.value.message == LICENSE_NOT_REGULAR
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads files whatever their mode")
+@pytest.mark.parametrize(
+    ("target", "mode", "says"),
+    [
+        ("LICENSE", 0o000, "The LICENSE file could not be read: Permission denied."),
+        (
+            ".",
+            0o300,
+            "The plugin folder could not be listed to find the LICENSE file: Permission denied.",
+        ),
+    ],
+    ids=["unreadable_file", "unlistable_folder"],
+)
+def test_validate_manifest_refuses_when_license_cannot_be_checked(
+    plugin_with_manifest: Path, target: str, mode: int, says: str
+) -> None:
+    """A check that cannot run refuses rather than passing."""
+    # Refused because an unchecked LICENSE file may be missing or unreadable at push.
+    (plugin_with_manifest / "LICENSE").write_text("Copyright acme.")
+    _offering_customize(plugin_with_manifest)
+    path: Path = plugin_with_manifest / target
+    original: int = path.stat().st_mode
+    path.chmod(mode)
+    try:
+        with pytest.raises(ValidationError) as error:
+            validate_manifest(plugin_with_manifest)
+    finally:
+        path.chmod(original)
+    assert error.value.message == says
+
+
+def test_validate_accepts_a_copy_as_platform_writes_it(cli_runner: CliRunner) -> None:
+    """A copy Canvas Platform makes of another publisher's plugin validates and loads.
+
+    The fixture is Platform's copy of `example-plugins/custom_data_room_booking` for the
+    organization `northside`: renamed package, imports, class path and address, `parent` naming
+    the source, the organization's `studio` block, and the source's data namespace and LICENSE.
+    It keeps two of the source's routes and the models they load, typed for mypy.
+    """
+    name: str = "northside__custom_data_room_booking"
+    root: Path = Path(__file__).parents[3]
+    copy: Path = root / "plugin_runner" / "tests" / "fixtures" / "plugins" / name
+    manifest: dict[str, Any] = json.loads((copy / "CANVAS_MANIFEST.json").read_text())
+
+    result = cli_runner.invoke(app, ["validate", str(copy)])
+
+    assert result.exit_code == 0, result.output
+    assert f"✓ {name}.handlers.room_api:RoomBookingAPI" in result.output
+    assert manifest["parent"]["name"] == "custom_data_room_booking"
