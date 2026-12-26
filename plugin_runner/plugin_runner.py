@@ -2196,7 +2196,7 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
         )
     egress_config.require_confinement()
 
-    port = "50051"
+    port = str(egress_config.RUNNER_PORT)
 
     # A stamp left by a previous runner process describes routes this process has
     # not loaded yet, so home-app sends every event until the first rebuild.
