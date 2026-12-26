@@ -8,7 +8,7 @@ import os
 import sys
 import tarfile
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from pprint import pprint
 from typing import Any, cast
@@ -36,6 +36,10 @@ from plugin_runner.sandbox import collect_missing_attribute_reads
 
 ONE_MEGABYTE = 1024 * 1024
 LICENSE_MAX_BYTES = 100 * 1024
+LICENSE_MISSING = (
+    "catalog offers sets customize true, so the plugin needs a LICENSE file, "
+    "named exactly LICENSE, beside CANVAS_MANIFEST.json."
+)
 
 
 def plugin_url(host: str, *paths: str) -> str:
@@ -753,10 +757,7 @@ def _refuse_unusable_license(plugin_dir: Path, manifest_json: dict[str, Any]) ->
         ) from None
 
     if found is None:
-        raise ValidationError(
-            "catalog offers sets customize true, so the plugin needs a LICENSE file, "
-            "named exactly LICENSE, beside CANVAS_MANIFEST.json."
-        )
+        raise ValidationError(LICENSE_MISSING)
     if not found.is_file(follow_symlinks=False):
         raise ValidationError(
             "The LICENSE file beside CANVAS_MANIFEST.json must be a regular file, "
@@ -781,6 +782,27 @@ def _refuse_unusable_license(plugin_dir: Path, manifest_json: dict[str, Any]) ->
         raise ValidationError("The LICENSE file is not UTF-8 text.")
     if not text.removeprefix("\ufeff").strip():
         raise ValidationError("The LICENSE file is blank.")
+
+
+def _refuse_unpushed_license(
+    plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | None
+) -> None:
+    """Refuse a customizable plugin whose LICENSE file the deploy leaves out, as when git ignores it.
+
+    Args:
+        plugin_dir (Path): The package folder holding a CANVAS_MANIFEST.json that passes validation.
+        pushed (Collection[tuple[Path, Path]] | None): Each file the deploy sends, with its path
+            relative to the package, or None when that is not known yet.
+
+    Returns:
+        None: Raises ``ValidationError`` when the pushed files hold no LICENSE beside the manifest.
+    """
+    if pushed is None:
+        return
+    manifest_json: dict[str, Any] = json.loads((plugin_dir / "CANVAS_MANIFEST.json").read_text())
+    offers: dict[str, bool] = (manifest_json.get("catalog") or {}).get("offers") or {}
+    if offers.get("customize") and all(relative != Path("LICENSE") for _, relative in pushed):
+        raise ValidationError(LICENSE_MISSING)
 
 
 def validate_manifest(
@@ -991,9 +1013,12 @@ def lint_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) ->
     _lint_plugin_static(plugin_dir, pushed)
 
 
-def validate_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) -> None:
-    """`validate`, with the credential rule reading ``pushed``, the files a deploy sends."""
+def validate_pushed(plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | None) -> None:
+    """`validate`, with the credential and LICENSE rules reading ``pushed``, the files a deploy
+    sends.
+    """
     validate_manifest(plugin_dir)
+    _refuse_unpushed_license(plugin_dir, pushed)
     _lint_plugin_static(plugin_dir, pushed)
     _validate_plugin_loads(plugin_dir)
 

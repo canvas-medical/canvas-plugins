@@ -965,6 +965,26 @@ def test_manifest_names_the_shape_of_an_agents_malformed_offers(
     assert error.value.message == OFFERS_SHAPE
 
 
+# Canvas Platform's tests check the same cases, under the same ids. Change both together.
+@pytest.mark.parametrize(
+    ("added", "says"),
+    [
+        ({"offers": {"customize": True}}, OFFERS_SHAPE),
+        ({"offers": CUSTOMIZE_ONLY, "token_based_pricing": True}, OFFERS_AGENT),
+        ({"offers": CUSTOMIZE_ONLY, "pricing": "free"}, OFFERS_AGENT),
+    ],
+    ids=["malformed_offers", "billing_without_a_markup", "malformed_pricing"],
+)
+def test_manifest_judges_an_agents_offers_before_its_billing(
+    handler_manifest_example: dict, added: dict[str, Any], says: str
+) -> None:
+    """Test that an agent's offers are refused before the billing fields that are also wrong."""
+    handler_manifest_example["catalog"] = {**AGENT_LISTING, **added}
+    with pytest.raises(ValidationError) as error:
+        validate_manifest_file(handler_manifest_example)
+    assert error.value.message == says
+
+
 def test_manifest_rejects_a_catalog_that_is_not_an_object(handler_manifest_example: dict) -> None:
     """Test that a catalog written as a list is a validation error, not a crash."""
     handler_manifest_example["catalog"] = []

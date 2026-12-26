@@ -43,19 +43,25 @@ def _refuse_agent_customize(manifest_json: dict) -> None:
 
     An agent either bills its tokens or includes them in a priced unit, and neither can be
     copied, so a sentence about the billing fields alone would send its publisher in a loop.
-    Runs on a manifest the schema has not checked.
+    Runs on a manifest the schema has not checked, so malformed offers are left for the
+    schema to refuse for their shape.
 
     Args:
         manifest_json (dict): The manifest as written.
 
     Returns:
-        None: Raises ``ValidationError`` when an agent's listing sets customize true.
+        None: Raises ``ValidationError`` when an agent's well-formed offers set customize true.
     """
     catalog: object = manifest_json.get("catalog")
     if not isinstance(catalog, dict) or catalog.get("kind") != "agent":
         return
     offers: object = catalog.get("offers")
-    if isinstance(offers, dict) and offers.get("customize") is True:
+    if (
+        isinstance(offers, dict)
+        and offers.keys() == {"install", "customize"}
+        and all(isinstance(flag, bool) for flag in offers.values())
+        and offers["customize"]
+    ):
         raise ValidationError(
             "catalog offers sets customize true, which an agent's listing cannot, "
             "whatever its token_based_pricing."
