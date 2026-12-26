@@ -28,6 +28,7 @@ from canvas_generated.messages.plugins_pb2 import (
     ReloadPluginsRequest,
     UnloadPluginRequest,
 )
+from canvas_sdk.agents.base import MAX_MODEL_CALLS
 from canvas_sdk.agents.gateway import LLMGateway, ModelCallLimitReached
 from canvas_sdk.effects.payment_processor import (
     AddPaymentMethodResponse,
@@ -49,6 +50,7 @@ from plugin_runner.plugin_runner import (
     SYNCHRONIZER_HAS_CONNECTED,
     PluginRunner,
     _load_plugin_handlers,
+    handler_gateway,
     import_plugin,
     main,
     publish_message,
@@ -2533,3 +2535,19 @@ def test_a_handler_without_a_usable_gateway_key_gets_no_gateway(
         plugin_runner,
         {"INFERENCE_GATEWAY_URL": "https://example.com", "INFERENCE_GATEWAY_KEY": "k"},
     ) == [None]
+
+
+def test_a_handler_call_makes_at_most_an_agent_runs_model_calls() -> None:
+    """One handler call is held to the ceiling an agent run is."""
+    gateway, recorder = handler_gateway(
+        {
+            "INFERENCE_GATEWAY_URL": "https://inference-dev.canvasmedical.com",
+            "INFERENCE_GATEWAY_KEY": "k",
+        },
+        "example_plugin",
+    )
+    assert gateway is not None and recorder is not None
+    recorder.model_calls = MAX_MODEL_CALLS
+
+    with pytest.raises(ModelCallLimitReached):
+        gateway.client().messages.create(model="m", max_tokens=1, messages=[])

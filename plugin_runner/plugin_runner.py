@@ -306,11 +306,12 @@ def handler_gateway(
     Platform sent a gateway key; two Nones for any other plugin.
 
     The recorder is closed once the handler returns, so a gateway the handler kept, as in a
-    module-level copy, makes no calls in a later event.
+    module-level copy, makes no calls in a later event. It allows an agent run's ceiling of
+    model calls; the call's own gRPC deadline, when home-app sets one, bounds its time.
     """
     if not secrets.get(GATEWAY_KEY_SECRET):
         return None, None
-    recorder = RunRecorder()
+    recorder = RunRecorder(max_model_calls=MAX_MODEL_CALLS)
     try:
         gateway = gateway_from_plugin_secrets(
             secrets, instance=CUSTOMER_IDENTIFIER, plugin=plugin_name, agent="", recorder=recorder
