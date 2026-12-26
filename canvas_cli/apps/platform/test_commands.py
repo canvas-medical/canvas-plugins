@@ -1229,6 +1229,29 @@ def test_deploy_needs_the_license_among_the_pushed_files(
         assert _git(bare, "show", f"main:{NAME}/LICENSE").startswith("Copyright acme.")
 
 
+def test_a_first_deploy_needs_the_license_among_the_pushed_files(
+    api: requests_mock_module.Mocker,
+    bare: Path,
+    tmp_path: Path,
+    signed_in: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The repository a first deploy creates is what says whether git ignores the LICENSE."""
+    monkeypatch.setattr(git, "interactive", lambda: True)
+    directory = tmp_path / "fresh" / NAME
+    directory.mkdir(parents=True)
+    _offer_customize(directory)
+    (directory.parent / ".gitignore").write_text("LICENSE\n")
+
+    result = runner.invoke(
+        app, ["deploy", str(directory), "--instance", "acme-staging"], input="y\ny\n\n"
+    )
+
+    assert isinstance(result.exception, ValidationError)
+    assert "needs a LICENSE file" in result.exception.message
+    assert _git(bare, "for-each-ref") == ""
+
+
 def test_deploy_refuses_a_package_nested_deeper_in_a_repository(
     api: requests_mock_module.Mocker, signed_in: None, tmp_path: Path
 ) -> None:

@@ -802,7 +802,10 @@ def _refuse_unpushed_license(
     manifest_json: dict[str, Any] = json.loads((plugin_dir / "CANVAS_MANIFEST.json").read_text())
     offers: dict[str, bool] = (manifest_json.get("catalog") or {}).get("offers") or {}
     if offers.get("customize") and all(relative != Path("LICENSE") for _, relative in pushed):
-        raise ValidationError(LICENSE_MISSING)
+        raise ValidationError(
+            f"{LICENSE_MISSING} The deploy does not push the one in this folder, "
+            "so check whether .gitignore excludes it."
+        )
 
 
 def validate_manifest(
@@ -1008,8 +1011,9 @@ def check_unpushed_history(versions: Iterable[tuple[Path, str]]) -> None:
         raise typer.Exit(code=1)
 
 
-def lint_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) -> None:
-    """The static lint, with the credential rule reading ``pushed``, the files a deploy sends."""
+def lint_pushed(plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | None) -> None:
+    """The checks that read ``pushed``, the files a deploy sends: the LICENSE rule and the static lint."""
+    _refuse_unpushed_license(plugin_dir, pushed)
     _lint_plugin_static(plugin_dir, pushed)
 
 
@@ -1018,8 +1022,7 @@ def validate_pushed(plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | No
     sends.
     """
     validate_manifest(plugin_dir)
-    _refuse_unpushed_license(plugin_dir, pushed)
-    _lint_plugin_static(plugin_dir, pushed)
+    lint_pushed(plugin_dir, pushed)
     _validate_plugin_loads(plugin_dir)
 
 
