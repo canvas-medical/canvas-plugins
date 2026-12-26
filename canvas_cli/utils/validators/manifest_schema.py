@@ -85,6 +85,15 @@ manifest_schema = {
         "catalog": {"$ref": "#/$defs/catalog"},
         "studio": {"$ref": "#/$defs/studio"},
         "parent": {"$ref": "#/$defs/parent"},
+        "usage_units": {
+            "description": (
+                "The usage units a bundle part records with RecordUsage, which its bundle's "
+                "catalog listing prices."
+            ),
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "uniqueItems": True,
+        },
         "bundle": {
             "description": (
                 "A bundle carries no code of its own: it names the plugins it is made of in "

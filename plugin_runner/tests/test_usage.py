@@ -43,6 +43,20 @@ def test_a_manifest_without_pricing_has_no_units(manifest: dict) -> None:
     assert usage_units(manifest) == frozenset()
 
 
+def test_a_bundle_part_records_the_units_it_declares() -> None:
+    """A part has no listing, so the units it declares are the ones it may record."""
+    manifest = {"usage_units": [" Visit ", "token", 7]}
+
+    assert usage_units(manifest) == frozenset({"visit"})
+
+
+def test_declared_units_add_to_the_priced_ones() -> None:
+    """A plugin with a listing may also declare units."""
+    manifest = {"catalog": {"pricing": [{"unit": "minute"}]}, "usage_units": ["visit"]}
+
+    assert usage_units(manifest) == frozenset({"minute", "visit"})
+
+
 def test_a_priced_unit_is_kept_and_written_as_matched() -> None:
     """The unit reaches home-app in the form Platform matches on."""
     [kept] = permitted_usage([_usage(" VISIT ")], frozenset({"visit"}))
