@@ -14,6 +14,7 @@ import os
 import socket
 import stat
 import sys
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -115,10 +116,15 @@ async def _run(
 def _confine_runner() -> None:
     """Run in the runner's process before its exec.
 
-    Die with this process, and allow no Unix socket that could reach a path.
+    Die with this process, and allow no Unix socket that could reach a path. A failure is
+    printed here because `subprocess` discards an exception raised in a `preexec_fn`.
     """
-    linux.die_with_parent()
-    linux.forbid_unix_sockets()
+    try:
+        linux.die_with_parent()
+        linux.forbid_unix_sockets()
+    except Exception:
+        traceback.print_exc()
+        raise
 
 
 def _map_hostnames(hosts: Path, forwards: Sequence[Forward], addresses: Sequence[str]) -> None:

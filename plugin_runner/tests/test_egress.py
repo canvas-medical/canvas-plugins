@@ -1058,6 +1058,21 @@ def test_forbid_unix_sockets_refuses_an_architecture_it_has_no_numbers_for(
         linux.forbid_unix_sockets()
 
 
+def test_a_runner_that_cannot_be_filtered_prints_why(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The log names the cause, which `subprocess` drops from the error it raises."""
+    monkeypatch.setattr(platform, "machine", lambda: "riscv64")
+    monkeypatch.setattr(linux, "die_with_parent", lambda: None)  # needs Linux
+
+    with pytest.raises(subprocess.SubprocessError):
+        asyncio.run(
+            process.run_child([sys.executable, "-c", "pass"], preexec_fn=confine._confine_runner)
+        )
+
+    assert "RuntimeError: no seccomp filter for riscv64" in capfd.readouterr().err
+
+
 # Seccomp verdicts and the kernel values the cases use (`linux/seccomp.h`, `linux/audit.h`,
 # the x86_64 syscall table, and asm-generic `unistd.h` for aarch64).
 ALLOW = 0x7FFF0000
