@@ -1,12 +1,13 @@
-"""LLM access for agents, through Canvas's inference gateway.
+"""LLM access for agents and handlers, through Canvas's inference gateway.
 
-The plugin runner builds an :class:`LLMGateway` from the agent plugin's own
+The plugin runner builds an :class:`LLMGateway` from the plugin's own
 ``INFERENCE_GATEWAY_URL`` and ``INFERENCE_GATEWAY_KEY`` secrets, which Platform sends
 together and the plugin declares in its manifest ``variables``, the key ``sensitive: true``.
 :meth:`LLMGateway.client` returns a :class:`GatewayClient`, which calls the gateway with
 that key and the runner's attribution headers.
 
-Plugin code gets the gateway in ``run()`` and cannot build one, read its key or host, or
+Plugin code gets the gateway in an agent's ``run()`` or as a handler's ``self.gateway``, one
+per run or handler call, and cannot build one, read its key or host, or
 change where a call goes or what it is attributed to: the key, host, and attribution are
 private, the constructor takes a seal only :func:`build_gateway` holds, and the client
 offers ``messages.create`` and ``messages.stream`` only. A failed call raises
@@ -241,7 +242,7 @@ def count_model_call(request: Mapping[str, Any], recorder: RunRecorder | None = 
 
 
 class LLMGateway:
-    """LLM access handed to :meth:`AgentPlugin.run`.
+    """LLM access handed to :meth:`AgentPlugin.run`, or set as a handler's ``gateway``.
 
     ``model`` is a default for agents that do not choose their own; the gateway
     refuses a model the organization has not enabled. Only the platform builds one.
@@ -258,7 +259,10 @@ class LLMGateway:
         recorder: RunRecorder | None = None,
     ) -> None:
         if seal is not _SEAL:
-            raise TypeError("Only the platform builds a gateway; an agent receives one in run().")
+            raise TypeError(
+                "Only the platform builds a gateway; an agent receives one in run(), "
+                "a handler as self.gateway."
+            )
         self._base_url = base_url
         self._api_key = api_key
         self._attribution = dict(attribution or {})

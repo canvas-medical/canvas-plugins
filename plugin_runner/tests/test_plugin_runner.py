@@ -28,6 +28,7 @@ from canvas_generated.messages.plugins_pb2 import (
     ReloadPluginsRequest,
     UnloadPluginRequest,
 )
+from canvas_sdk.agents.gateway import LLMGateway, ModelCallLimitReached
 from canvas_sdk.effects.payment_processor import (
     AddPaymentMethodResponse,
     CardTransaction,
@@ -2470,3 +2471,65 @@ def test_a_handler_never_receives_the_plugins_gateway_key(
     assert seen and "INFERENCE_GATEWAY_KEY" not in seen[0]
     assert seen[0]["OTHER"] == "v"
     assert LOADED_PLUGINS[handler_key]["secrets"] == {"INFERENCE_GATEWAY_KEY": "k", "OTHER": "v"}
+
+
+def _gateways_handlers_saw(
+    plugin_runner: PluginRunner, secrets: dict[str, str]
+) -> list[LLMGateway | None]:
+    """Run one event through example_plugin with `secrets`, returning each handler's gateway."""
+    handler_key = next(key for key in LOADED_PLUGINS if key.startswith("example_plugin:"))
+    LOADED_PLUGINS[handler_key]["secrets"] = secrets
+    handler_class = LOADED_PLUGINS[handler_key]["class"]
+    seen: list[LLMGateway | None] = []
+
+    def _compute(self: Any) -> list:
+        seen.append(self.gateway)
+        return []
+
+    with patch.object(handler_class, "compute", _compute):
+        list(plugin_runner.HandleEvent(EventRequest(type=EventType.UNKNOWN), None))
+    return seen
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_a_handler_gets_a_gateway_that_ends_with_its_call(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """A plugin Platform sent a gateway key gets a gateway, which makes no calls once the
+    handler has returned.
+    """
+    seen = _gateways_handlers_saw(
+        plugin_runner,
+        {
+            "INFERENCE_GATEWAY_URL": "https://inference-dev.canvasmedical.com",
+            "INFERENCE_GATEWAY_KEY": "k",
+        },
+    )
+
+    assert len(seen) == 1
+    gateway = seen[0]
+    assert isinstance(gateway, LLMGateway)
+    with pytest.raises(ModelCallLimitReached):
+        gateway.client()
+
+
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+def test_a_handler_without_a_usable_gateway_key_gets_no_gateway(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+) -> None:
+    """A gateway URL with no key builds nothing, and neither does a key for a host that is
+    not Canvas's gateway.
+    """
+    assert _gateways_handlers_saw(
+        plugin_runner, {"INFERENCE_GATEWAY_URL": "https://inference-dev.canvasmedical.com"}
+    ) == [None]
+    assert _gateways_handlers_saw(
+        plugin_runner,
+        {"INFERENCE_GATEWAY_URL": "https://example.com", "INFERENCE_GATEWAY_KEY": "k"},
+    ) == [None]

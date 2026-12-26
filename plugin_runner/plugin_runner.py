@@ -61,6 +61,7 @@ from canvas_sdk.agents.base import MAX_MODEL_CALLS
 from canvas_sdk.agents.gateway import (
     GATEWAY_KEY_SECRET,
     GatewayError,
+    LLMGateway,
     agent_secrets,
     gateway_from_plugin_secrets,
 )
@@ -296,6 +297,28 @@ def llm_error_kind(exc: GatewayError) -> str:
     (401), or a refused feature (400).
     """
     return "LLM_UNAVAILABLE" if exc.is_outage else "LLM_REFUSED"
+
+
+def handler_gateway(
+    secrets: dict[str, Any], plugin_name: str
+) -> tuple[LLMGateway | None, RunRecorder | None]:
+    """The gateway one handler call gets, and the recorder that ends it, for a plugin
+    Platform sent a gateway key; two Nones for any other plugin.
+
+    The recorder is closed once the handler returns, so a gateway the handler kept, as in a
+    module-level copy, makes no calls in a later event.
+    """
+    if not secrets.get(GATEWAY_KEY_SECRET):
+        return None, None
+    recorder = RunRecorder()
+    try:
+        gateway = gateway_from_plugin_secrets(
+            secrets, instance=CUSTOMER_IDENTIFIER, plugin=plugin_name, agent="", recorder=recorder
+        )
+    except LLMGatewayConfigurationError as exc:
+        log.error(f"{plugin_name}: its handlers get no gateway. {exc}")
+        return None, None
+    return gateway, recorder
 
 
 AGENT_RUN_SLOTS = threading.BoundedSemaphore(PLUGIN_RUNNER_MAX_AGENT_RUNS)
@@ -594,7 +617,7 @@ class PluginRunner(PluginRunnerServicer):
                     namespace_config = plugin.get("namespace_config")
 
                     # A handler never gets the plugin's gateway key: only the runner builds
-                    # the gateway from it, for the plugin's agents.
+                    # the gateway from it, as `handler.gateway` and for the plugin's agents.
                     secrets = {
                         name: value
                         for name, value in (plugin.get("secrets") or {}).items()
@@ -604,12 +627,16 @@ class PluginRunner(PluginRunnerServicer):
                         plugin_name=plugin_name, audience="home"
                     )
 
+                    recorder: RunRecorder | None = None
                     try:
                         handler = handler_class(event, secrets, ENVIRONMENT)
 
                         if not handler.accept_event():
                             continue
                         relevant_plugin_handlers.append(handler_class)
+                        handler.gateway, recorder = handler_gateway(
+                            plugin.get("secrets") or {}, base_plugin_name
+                        )
 
                         classname = (
                             handler.__class__.__name__
@@ -681,6 +708,9 @@ class PluginRunner(PluginRunnerServicer):
                             log.exception(f"Encountered exception in plugin {plugin_name}")
                             sentry_sdk.capture_exception(e)
                         continue
+                    finally:
+                        if recorder is not None:
+                            recorder.close()
 
                     effect_list += effects
 
