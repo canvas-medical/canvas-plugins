@@ -68,6 +68,8 @@ class Vaccine(TimestampedModel, IdentifiableModel):
     short_name = models.CharField(max_length=17000)
     inventory = models.CharField(max_length=100)
     ndc_code = models.CharField(max_length=255)
+    ndc_dosage = models.CharField(max_length=100)
+    ndc_measure = models.CharField(max_length=2)
     mvx_code = models.CharField(max_length=255, choices=VaccineManufacturer.choices)
     route = models.CharField(max_length=255)
     active = models.BooleanField()
