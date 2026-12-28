@@ -152,6 +152,7 @@ from .medication_history import (
     MedicationHistoryResponseFactory,
 )
 from .medication_statement import MedicationStatementFactory
+from .meeting_recording import MeetingRecordingFactory, MeetingRecordingFileFactory
 from .note import (
     NoteActionEventFactory,
     NoteFactory,
@@ -444,6 +445,8 @@ __all__ = (
     "MedicationHistoryMedicationFactory",
     "MedicationHistoryResponseFactory",
     "MedicationStatementFactory",
+    "MeetingRecordingFactory",
+    "MeetingRecordingFileFactory",
     "NewLineItemAdjustmentFactory",
     "NewLineItemPaymentFactory",
     "NewRemittanceDocumentFactory",

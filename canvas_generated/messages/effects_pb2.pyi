@@ -463,6 +463,8 @@ class EffectType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     SEND_PATIENT_TEXT: _ClassVar[EffectType]
     SEND_PATIENT_EMAIL: _ClassVar[EffectType]
     SEND_PATIENT_NOTIFICATION: _ClassVar[EffectType]
+    START_MEETING_RECORDING: _ClassVar[EffectType]
+    STOP_MEETING_RECORDING: _ClassVar[EffectType]
 UNKNOWN_EFFECT: EffectType
 LOG: EffectType
 ADD_PLAN_COMMAND: EffectType
@@ -919,6 +921,8 @@ RECORD_USAGE: EffectType
 SEND_PATIENT_TEXT: EffectType
 SEND_PATIENT_EMAIL: EffectType
 SEND_PATIENT_NOTIFICATION: EffectType
+START_MEETING_RECORDING: EffectType
+STOP_MEETING_RECORDING: EffectType
 
 class Effect(_message.Message):
     __slots__ = ("type", "payload", "plugin_name", "classname", "handler_name", "actor", "source")
