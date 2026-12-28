@@ -10,6 +10,7 @@ from canvas_generated.messages.effects_pb2 import EffectType
 from canvas_sdk.commands.commands.adjust_prescription import AdjustPrescriptionCommand
 from canvas_sdk.commands.commands.prescribe import PrescribeCommand
 from canvas_sdk.commands.commands.refill import RefillCommand
+from canvas_sdk.commands.constants import Coding
 
 NOTE_UUID = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
 COMMAND_UUID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
@@ -305,7 +306,7 @@ def test_a_fractional_quantity_to_dispense_is_accepted(value: object) -> None:
     assert PrescribeCommand.model_validate({"quantity_to_dispense": value})
 
 
-FULLSCRIPT_PRODUCT = {
+FULLSCRIPT_PRODUCT: Coding = {
     "system": "http://fullscript.com",
     "code": "fullscript-12345",
     "display": "Magnesium Glycinate 120mg",
@@ -323,7 +324,7 @@ def test_a_fullscript_product_is_carried_as_the_medication() -> None:
 
 def test_an_fdb_coding_is_accepted_as_the_medication() -> None:
     """An FDB code may be given as a coding as well as a bare string."""
-    coding = {"system": "http://www.fdbhealth.com/", "code": "216092"}
+    coding: Coding = {"system": "http://www.fdbhealth.com/", "code": "216092"}
     command = PrescribeCommand(note_uuid=NOTE_UUID, fdb_code=coding)
 
     assert json.loads(command.originate().payload)["data"]["fdb_code"] == coding
