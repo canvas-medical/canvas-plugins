@@ -1,6 +1,99 @@
 # CHANGELOG
 
 
+## v1.37.0 (2026-12-18)
+
+### Bug Fixes
+
+- Let FakeGateway follow a tool loop's model into a tool's own call
+  ([#2084](https://github.com/canvas-medical/canvas-plugins/pull/2084),
+  [`8acde19`](https://github.com/canvas-medical/canvas-plugins/commit/8acde199520f00b76937fa0eb44858fc4f576ea9))
+
+### Features
+
+- Add care team member effects (KOALA-8755)
+  ([#2050](https://github.com/canvas-medical/canvas-plugins/pull/2050),
+  [`ef04fbd`](https://github.com/canvas-medical/canvas-plugins/commit/ef04fbde87032b8139d17f0d2ee1f683b9e104aa))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- **cli**: Deploy several plugins at one ref, and store config values without deploying (KOALA-9159)
+  ([#2079](https://github.com/canvas-medical/canvas-plugins/pull/2079),
+  [`5cb0c31`](https://github.com/canvas-medical/canvas-plugins/commit/5cb0c3136dea17286069b8bbc1960f27ec758ed5))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Testing
+
+- **cli**: Move the credentials.ini end-date test to January 2, 2027
+  ([#2087](https://github.com/canvas-medical/canvas-plugins/pull/2087),
+  [`c97946e`](https://github.com/canvas-medical/canvas-plugins/commit/c97946e2fb02819f865cd9046a0d315f6bfa3179))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
+## v1.36.1 (2026-12-14)
+
+### Bug Fixes
+
+- Print the full commit SHA in the canvas deploy --push-only --ref hint
+  ([#2005](https://github.com/canvas-medical/canvas-plugins/pull/2005),
+  [`df82257`](https://github.com/canvas-medical/canvas-plugins/commit/df82257ff3a739946fa6631fa87850fc8a12a1b9))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- **cli**: Write the snapshot alternates file with LF newlines on Windows
+  ([#2083](https://github.com/canvas-medical/canvas-plugins/pull/2083),
+  [`6bd69e0`](https://github.com/canvas-medical/canvas-plugins/commit/6bd69e04fcac4716b2f070bb12c46199169cec54))
+
+
+## v1.36.0 (2026-12-11)
+
+### Features
+
+- Let Note.update() change the note type of a new, checked-in, unlocked, restored or pushed note
+  ([#2078](https://github.com/canvas-medical/canvas-plugins/pull/2078),
+  [`9becfd4`](https://github.com/canvas-medical/canvas-plugins/commit/9becfd49fed7645e36fca342d26b3bb3ad580333))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+
+## v1.35.0 (2026-12-10)
+
+### Documentation
+
+- Deprecate DiagnoseCommand in favor of AssessCommand (KOALA-7500)
+  ([#2073](https://github.com/canvas-medical/canvas-plugins/pull/2073),
+  [`2d93de9`](https://github.com/canvas-medical/canvas-plugins/commit/2d93de93596a35e86979d94ac526136edcca8c9d))
+
+### Features
+
+- **data**: Expose source on Questionnaire (KOALA-9070)
+  ([#2076](https://github.com/canvas-medical/canvas-plugins/pull/2076),
+  [`9ecd7e9`](https://github.com/canvas-medical/canvas-plugins/commit/9ecd7e96fdda9d39cb8592627658c54a69e6a2b0))
+
+
+## v1.34.0 (2026-12-09)
+
+### Bug Fixes
+
+- Let the database pool drain after a burst instead of holding its peak for psycopg_pool's 600
+  seconds ([#2077](https://github.com/canvas-medical/canvas-plugins/pull/2077),
+  [`e4388b6`](https://github.com/canvas-medical/canvas-plugins/commit/e4388b61eda1477e3630afe941ff9db4b7337155))
+
+- **cli**: Choose between publishers sharing a plugin name with --instance (KOALA-8647)
+  ([#2035](https://github.com/canvas-medical/canvas-plugins/pull/2035),
+  [`aa59939`](https://github.com/canvas-medical/canvas-plugins/commit/aa59939e9e066e456adb5c5b58be2a348aa230d7))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+### Features
+
+- **cli**: Declare an agent's token pricing with token_based_pricing and token_markup_bps
+  ([#2066](https://github.com/canvas-medical/canvas-plugins/pull/2066),
+  [`735135a`](https://github.com/canvas-medical/canvas-plugins/commit/735135a6ebd6845c62562a3601a345cccbef7703))
+
+
 ## v1.33.0 (2026-12-07)
 
 ### Continuous Integration

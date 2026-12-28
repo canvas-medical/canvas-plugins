@@ -846,6 +846,41 @@ def test_a_tools_own_model_call_uses_the_loops_model() -> None:
     assert ctx["gateway"] is run_gateway, "the caller's context keeps the run's gateway"
 
 
+def test_a_tools_own_model_call_on_the_fake_gateway_uses_the_loops_model() -> None:
+    """A test's FakeGateway follows the loop's model into a tool's own call, as the gateway does."""
+    registry = ToolRegistry()
+
+    @registry.tool(
+        name="read_file",
+        description="Reads a file with a model call of its own.",
+        input_schema={"type": "object", "properties": {}},
+    )
+    def _read_file(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> str:
+        return run_tool_loop(
+            ctx["gateway"],
+            tools=ToolRegistry(),
+            ctx=ctx,
+            system="Read the file.",
+            messages=[{"role": "user", "content": "the file"}],
+            max_turns=1,
+        ).text
+
+    gateway = FakeGateway(reply(tool_use("read_file")), reply(text("read")), reply(text("done")))
+    ctx: dict[str, Any] = {"gateway": gateway, "effects": []}
+
+    run_tool_loop(
+        gateway,  # type: ignore[arg-type]
+        tools=registry,
+        ctx=ctx,
+        system="s",
+        messages=[{"role": "user", "content": "go"}],
+        model="claude-haiku-4-5",
+    )
+
+    assert [request["model"] for request in gateway.requests] == ["claude-haiku-4-5"] * 3
+    assert ctx["gateway"] is gateway, "the caller's context keeps the run's gateway"
+
+
 def test_the_loop_hands_back_each_tool_calls_arguments_and_result() -> None:
     """Code reads a form the model filled in, and a failed call is marked, without a ctx holder."""
     registry = ToolRegistry()

@@ -62,6 +62,23 @@ def test_output_names_the_failed_command(tmp_path: Path) -> None:
         git._output(tmp_path / "missing", "status", what="git status")
 
 
+def test_run_sends_stdin_as_utf8_bytes_with_lf_newlines(repo: Path) -> None:
+    """Stdin reaches git as UTF-8 bytes, so no platform's text mode rewrites its newlines."""
+    real_run = subprocess.run
+    sent: list[object] = []
+
+    def recording_run(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        sent.append(kwargs.get("input"))
+        return real_run(*args, **kwargs)
+
+    with patch(f"{GIT}.subprocess.run", side_effect=recording_run):
+        result = git.run(repo, "hash-object", "--stdin", input="Monorepo-Path: café\n")
+
+    assert sent == ["Monorepo-Path: café\n".encode()]
+    assert result.returncode == 0
+    assert len(result.stdout.strip()) == 40
+
+
 def test_ensure_repo_refuses_to_init_without_a_terminal(plugin_dir: Path) -> None:
     """Without a TTY it refuses instead of initializing a possibly shared parent."""
     with (

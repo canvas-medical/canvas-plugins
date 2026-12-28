@@ -7,7 +7,19 @@ from settings import (
     SUBAGENT_MAX_PARALLEL,
     agent_run_limit,
     database_pool_max,
+    database_pool_max_idle,
 )
+
+
+@pytest.mark.parametrize(
+    "requested, expected",
+    [(None, 10), ("", 10), ("30", 30), ("1", 1), ("0", 1), ("-5", 1)],
+)
+def test_database_pool_max_idle_defaults_to_ten_and_never_drops_to_zero(
+    requested: str | None, expected: int
+) -> None:
+    """0 would reschedule the pool's idle check with no delay and spin a thread."""
+    assert database_pool_max_idle(requested) == expected
 
 
 @pytest.mark.parametrize(

@@ -158,6 +158,7 @@ from .note import (
     NoteMetadataFactory,
     NoteParticipantFactory,
     NoteStateChangeEventFactory,
+    NoteTypeChangeFactory,
     NoteTypeFactory,
     ScheduleDurationFactory,
 )
@@ -447,6 +448,7 @@ __all__ = (
     "NoteParticipantFactory",
     "NoteStateChangeEventFactory",
     "NoteTaskFactory",
+    "NoteTypeChangeFactory",
     "NoteTypeFactory",
     "ObservationComponentFactory",
     "ObservationComponentValueCodingFactory",

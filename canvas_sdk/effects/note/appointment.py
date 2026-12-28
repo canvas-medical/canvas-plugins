@@ -79,7 +79,7 @@ class ScheduleEvent(AppointmentABC):
         if self.note_type_id:
             note_type = (
                 NoteType.objects.values("category", "is_patient_required", "allow_custom_title")
-                .filter(id=self.note_type_id)
+                .filter(id=self.note_type_id, deprecated_at__isnull=True)
                 .first()
             )
 
@@ -222,7 +222,7 @@ class Appointment(AppointmentABC):
             try:
                 category, is_scheduleable = (
                     NoteType.objects.values_list("category", "is_scheduleable")
-                    .filter(is_active=True)
+                    .filter(is_active=True, deprecated_at__isnull=True)
                     .get(id=self.appointment_note_type_id)
                 )
                 if category != NoteTypeCategories.ENCOUNTER:
@@ -247,6 +247,32 @@ class Appointment(AppointmentABC):
                     self._create_error_detail(
                         "value",
                         f"Note type with ID {self.appointment_note_type_id} does not exist.",
+                        self.appointment_note_type_id,
+                    )
+                )
+
+        # A checked-in note changes type through Note.update(). Resending the appointment's
+        # current type passes, since many plugins resend every field on update.
+        if method == "update" and self.appointment_note_type_id and self.instance_id:
+            appointment = (
+                AppointmentDataModel.objects.filter(id=self.instance_id)
+                .values("note__note_type_version__category", "note_type__unique_identifier")
+                .first()
+            )
+            if (
+                appointment
+                and appointment["note__note_type_version__category"]
+                not in (None, NoteTypeCategories.APPOINTMENT)
+                and not NoteType.objects.filter(
+                    id=self.appointment_note_type_id,
+                    unique_identifier=appointment["note_type__unique_identifier"],
+                ).exists()
+            ):
+                errors.append(
+                    self._create_error_detail(
+                        "value",
+                        "Cannot change the note type of a checked-in appointment; use "
+                        "Note.update() with note_type_id instead.",
                         self.appointment_note_type_id,
                     )
                 )

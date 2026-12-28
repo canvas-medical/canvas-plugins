@@ -7,6 +7,7 @@ from canvas_sdk.v1.data import (
     QuestionnaireItemGroup,
     QuestionnaireQuestionMap,
     QuestionnaireResult,
+    QuestionnaireSource,
     QuestionnaireStatus,
     QuestionnaireUseCase,
     ResponseOption,
@@ -94,6 +95,7 @@ class QuestionnaireFactory(factory.django.DjangoModelFactory[Questionnaire]):
     use_in_shx = False
     carry_forward = "off"
     plugin_name = ""
+    source = QuestionnaireSource.CANVAS_INTERNAL
 
 
 class QuestionnaireQuestionMapFactory(factory.django.DjangoModelFactory[QuestionnaireQuestionMap]):

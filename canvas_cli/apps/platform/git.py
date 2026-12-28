@@ -64,13 +64,20 @@ def run(
     if isolate_config:
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
-    return subprocess.run(
+    # Bytes, not text=True: on Windows a text-mode stdin turns each "\n" into "\r\n", and
+    # commit-tree keeps the "\r" in the message.
+    result = subprocess.run(
         ["git", "-C", str(directory), *args],
         capture_output=True,
-        text=True,
         check=False,
         env=env,
-        input=input,
+        input=None if input is None else input.encode("utf-8"),
+    )
+    return subprocess.CompletedProcess(
+        result.args,
+        result.returncode,
+        result.stdout.decode("utf-8"),
+        result.stderr.decode("utf-8", errors="replace"),
     )
 
 
@@ -547,7 +554,9 @@ def push_snapshot(
                 snapshot.toplevel, "rev-parse", "--git-path", "objects", what="git rev-parse"
             ).strip()
         )
-        (work / "objects" / "info" / "alternates").write_text(f"{objects.resolve()}\n")
+        (work / "objects" / "info" / "alternates").write_text(
+            f"{objects.resolve()}\n", encoding="utf-8", newline="\n"
+        )
         for key, value in credential_config(git_url, platform):
             _output(work, "config", "--add", key, value, what=f"Setting {key}")
 

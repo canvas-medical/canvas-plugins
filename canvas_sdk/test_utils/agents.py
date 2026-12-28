@@ -157,6 +157,20 @@ class FakeGateway:
         """The fake client; it is the gateway itself."""
         return self
 
+    def with_model(self, model: str) -> "FakeGateway":
+        """This fake with ``model`` as its default, answering from the same queue.
+
+        As :meth:`LLMGateway.with_model` does, so a tool that makes its own model call
+        on ``ctx["gateway"]`` asks for the loop's model in a test too. The copy shares
+        the replies, :attr:`requests` and the run it is bound to.
+        """
+        if model == self.model:
+            return self
+        copied = copy.copy(self)
+        copied.model = model
+        copied.messages = copied
+        return copied
+
     def create(self, **kwargs: Any) -> ModelReply:
         """Answer one model call with the next queued reply, counted as the gateway counts it."""
         count_model_call(kwargs, self.recorder)

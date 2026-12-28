@@ -627,6 +627,9 @@
     "Event",
     "EventRecurrence"
   ],
+  "canvas_sdk.effects.care_team": [
+    "CareTeamEffect"
+  ],
   "canvas_sdk.effects.ccda": [
     "CreateCCDA",
     "DocumentType"
@@ -1563,6 +1566,7 @@
     "NoteTask",
     "NoteTaskLabel",
     "NoteType",
+    "NoteTypeChange",
     "NoteTypePossibleDuration",
     "Observation",
     "ObservationCoding",
@@ -1636,6 +1640,7 @@
     "QuestionnaireItemGroup",
     "QuestionnaireQuestionMap",
     "QuestionnaireResult",
+    "QuestionnaireSource",
     "QuestionnaireStatus",
     "QuestionnaireUseCase",
     "ReasonForVisit",
@@ -2148,6 +2153,7 @@
     "NoteStates",
     "NoteType",
     "NoteTypeCategories",
+    "NoteTypeChange",
     "NoteTypePossibleDuration",
     "NoteTypes",
     "PracticeLocationPOS",
@@ -2306,6 +2312,7 @@
     "QuestionnaireQuestionMap",
     "QuestionnaireResult",
     "QuestionnaireResultQuerySet",
+    "QuestionnaireSource",
     "QuestionnaireStatus",
     "QuestionnaireUseCase",
     "ResponseOption",

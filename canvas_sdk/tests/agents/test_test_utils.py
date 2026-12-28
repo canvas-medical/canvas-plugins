@@ -104,6 +104,19 @@ def test_the_fake_gateway_says_when_the_agent_called_more_than_queued() -> None:
         FakeGateway().client().messages.create()
 
 
+def test_the_fake_gateway_with_a_model_answers_from_the_same_queue() -> None:
+    """A copy with another default model takes the next reply and keeps its request on the original."""
+    gateway = FakeGateway(reply(text("one")), reply(text("two")))
+    cheap = gateway.with_model("claude-haiku-4-5")
+
+    first = cheap.client().messages.create(model=cheap.model, messages=[])
+    second = gateway.client().messages.create(model=gateway.model, messages=[])
+
+    assert [first.content, second.content] == [[text("one")], [text("two")]]
+    assert [request["model"] for request in gateway.requests] == ["claude-haiku-4-5", "claude-test"]
+    assert gateway.with_model(gateway.model) is gateway
+
+
 def test_a_prepared_agent_has_its_grant_subject_and_run_id() -> None:
     """The same setup the plugin-runner does before load_state."""
     agent = prepare_agent(_Agent, allowed=["@demo"], subject=RunSubject(patient_id="p1"))
