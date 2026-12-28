@@ -69,6 +69,12 @@ class Immunization(AuditedModel, IdentifiableModel):
         max_length=20,
         default=ImmunizationStatus.STATUS_IN_PROGRESS,
     )
+    vaccine = models.ForeignKey(
+        "v1.Vaccine", on_delete=models.DO_NOTHING, related_name="immunizations", null=True
+    )
+    lot = models.ForeignKey(
+        "v1.VaccineLot", on_delete=models.DO_NOTHING, related_name="immunizations", null=True
+    )
     lot_number = models.CharField(max_length=20, blank=True, default="")
     manufacturer = models.CharField(max_length=100, blank=True, default="")
     exp_date_original = models.CharField(max_length=50, blank=True, default="")

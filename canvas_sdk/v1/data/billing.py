@@ -68,6 +68,15 @@ class BillingLineItem(TimestampedModel, IdentifiableModel):
     units = models.IntegerField()
     command_type = models.CharField(max_length=50)
     command_id = models.IntegerField()
+    charge_description = models.ForeignKey(
+        "v1.ChargeDescriptionMaster",
+        on_delete=models.DO_NOTHING,
+        related_name="billing_line_items",
+        null=True,
+    )
+    ndc_code = models.CharField(max_length=255, default="")
+    ndc_dosage = models.CharField(max_length=100, default="")
+    ndc_measure = models.CharField(max_length=100, default="")
     status = models.CharField(choices=BillingLineItemStatus.choices, max_length=20)
     assessments = models.ManyToManyField(
         "v1.Assessment",
