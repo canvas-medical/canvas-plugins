@@ -1,5 +1,7 @@
 import base64
 import contextvars
+import ctypes
+import gc
 import json
 import os
 import pathlib
@@ -187,6 +189,9 @@ Plugin = TypedDict(
         "usage_units": NotRequired[frozenset[str]],
     },
 )
+
+# glibc's call to return freed memory to the operating system; other C libraries lack it
+_malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
 
 # a global dictionary of loaded plugins
 LOADED_PLUGINS: dict[str, Plugin] = {}
@@ -1247,8 +1252,29 @@ def synchronize_plugins(run_once: bool = False) -> None:
                 log.exception(f"synchronize_plugins: {message}")
                 sentry_sdk.capture_exception(e)
 
+        # The functions above have returned, so none of their locals keep the replaced
+        # version reachable.
+        release_replaced_plugins()
+
         if run_once:
             break
+
+
+def release_replaced_plugins() -> None:
+    """Free the plugin versions that a reload or unload replaced.
+
+    A plugin's modules, functions, and sandbox scopes refer to each other in cycles, so
+    only the cyclic garbage collector can free them. Its automatic full collections are
+    too rare to keep up with reloads: they wait until enough new objects accumulate
+    relative to everything the runner has loaded.
+
+    The old version serves until the new one has loaded, so both are in memory at once.
+    glibc keeps the pages freed afterwards unless it is asked to return them.
+    """
+    gc.collect()
+
+    if _malloc_trim is not None:
+        _malloc_trim(0)
 
 
 def synchronize_plugins_and_report_errors() -> None:
