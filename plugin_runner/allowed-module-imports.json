@@ -1362,6 +1362,9 @@
     "CancelPrescriptionResponse",
     "CancelPrescriptionStatus",
     "CanvasUser",
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
     "CarePlan",
     "CarePlanCoding",
     "CarePlanIntent",
@@ -2215,6 +2218,9 @@
     "PaymentCard"
   ],
   "canvas_sdk.v1.data.payment_collection": [
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
     "CreditCardCharge",
     "CreditCardChargeState",
     "PaymentCollection",
