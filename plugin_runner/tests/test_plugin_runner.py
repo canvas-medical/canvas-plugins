@@ -30,6 +30,7 @@ from canvas_generated.messages.plugins_pb2 import (
 )
 from canvas_sdk.agents.base import MAX_MODEL_CALLS
 from canvas_sdk.agents.gateway import LLMGateway, ModelCallLimitReached
+from canvas_sdk.agents.run_record import DEADLINE_MARGIN_SECONDS, RunDeadlineExceeded
 from canvas_sdk.effects.payment_processor import (
     AddPaymentMethodResponse,
     CardTransaction,
@@ -45,6 +46,7 @@ from plugin_runner.event_registry import NOT_READY, EventRegistry
 from plugin_runner.plugin_runner import (
     ENVIRONMENT,
     EVENT_HANDLER_MAP,
+    HANDLER_CALL_SECONDS,
     LOADED_PLUGINS,
     STARTUP_RETRY_LIMIT,
     SYNCHRONIZER_HAS_CONNECTED,
@@ -2475,14 +2477,12 @@ def test_a_handler_never_receives_the_plugins_gateway_key(
     assert LOADED_PLUGINS[handler_key]["secrets"] == {"INFERENCE_GATEWAY_KEY": "k", "OTHER": "v"}
 
 
-def _gateways_handlers_saw(
-    plugin_runner: PluginRunner, secrets: dict[str, str]
-) -> list[LLMGateway | None]:
+def _gateways_handlers_saw(plugin_runner: PluginRunner, secrets: dict[str, str]) -> list[object]:
     """Run one event through example_plugin with `secrets`, returning each handler's gateway."""
     handler_key = next(key for key in LOADED_PLUGINS if key.startswith("example_plugin:"))
     LOADED_PLUGINS[handler_key]["secrets"] = secrets
     handler_class = LOADED_PLUGINS[handler_key]["class"]
-    seen: list[LLMGateway | None] = []
+    seen: list[object] = []
 
     def _compute(self: Any) -> list:
         seen.append(self.gateway)
@@ -2537,17 +2537,61 @@ def test_a_handler_without_a_usable_gateway_key_gets_no_gateway(
     ) == [None]
 
 
+@pytest.mark.parametrize("install_test_plugin", ["example_plugin"], indirect=True)
+@pytest.mark.parametrize(
+    "own_gateway",
+    [property(lambda self: "the handler's own"), "the handler's own"],
+    ids=["property", "attribute"],
+)
+def test_a_handler_without_a_key_keeps_its_own_gateway(
+    install_test_plugin: Path,
+    plugin_runner: PluginRunner,
+    load_test_plugins: None,
+    db: None,
+    own_gateway: property | str,
+) -> None:
+    """A plugin with no gateway key keeps a `gateway` its handler defines, and still runs."""
+    handler_key = next(key for key in LOADED_PLUGINS if key.startswith("example_plugin:"))
+    handler_class = LOADED_PLUGINS[handler_key]["class"]
+
+    with patch.object(handler_class, "gateway", own_gateway, create=True):
+        seen = _gateways_handlers_saw(plugin_runner, {})
+
+    assert seen == ["the handler's own"]
+
+
+GATEWAY_SECRETS = {
+    "INFERENCE_GATEWAY_URL": "https://inference-dev.canvasmedical.com",
+    "INFERENCE_GATEWAY_KEY": "k",
+}
+
+
 def test_a_handler_call_makes_at_most_an_agent_runs_model_calls() -> None:
     """One handler call is held to the ceiling an agent run is."""
-    gateway, recorder = handler_gateway(
-        {
-            "INFERENCE_GATEWAY_URL": "https://inference-dev.canvasmedical.com",
-            "INFERENCE_GATEWAY_KEY": "k",
-        },
-        "example_plugin",
-    )
+    gateway, recorder = handler_gateway(GATEWAY_SECRETS, "example_plugin", None)
     assert gateway is not None and recorder is not None
     recorder.model_calls = MAX_MODEL_CALLS
 
     with pytest.raises(ModelCallLimitReached):
+        gateway.client().messages.create(model="m", max_tokens=1, messages=[])
+
+
+def test_a_handler_calls_model_time_ends_at_the_handler_ceiling() -> None:
+    """With no gRPC deadline, a handler call's model calls stop at the handler ceiling."""
+    _, recorder = handler_gateway(GATEWAY_SECRETS, "example_plugin", None)
+    assert recorder is not None
+
+    left = recorder.seconds_left()
+
+    assert left is not None
+    assert left > HANDLER_CALL_SECONDS - DEADLINE_MARGIN_SECONDS - 5
+    assert left <= HANDLER_CALL_SECONDS - DEADLINE_MARGIN_SECONDS
+
+
+def test_a_handler_call_with_a_short_grpc_deadline_makes_no_model_call() -> None:
+    """A gRPC deadline shorter than the margin leaves no model time."""
+    gateway, _ = handler_gateway(GATEWAY_SECRETS, "example_plugin", DEADLINE_MARGIN_SECONDS - 1)
+    assert gateway is not None
+
+    with pytest.raises(RunDeadlineExceeded):
         gateway.client().messages.create(model="m", max_tokens=1, messages=[])

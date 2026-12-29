@@ -299,19 +299,31 @@ def llm_error_kind(exc: GatewayError) -> str:
     return "LLM_UNAVAILABLE" if exc.is_outage else "LLM_REFUSED"
 
 
+# The longest one handler call's model calls may take, so a stuck call gives back its
+# runner thread. A shorter gRPC deadline on the call stands.
+HANDLER_CALL_SECONDS = 300
+
+
 def handler_gateway(
-    secrets: dict[str, Any], plugin_name: str
+    secrets: dict[str, Any],
+    plugin_name: str,
+    time_remaining: float | None,
 ) -> tuple[LLMGateway | None, RunRecorder | None]:
     """The gateway one handler call gets, and the recorder that ends it, for a plugin
     Platform sent a gateway key; two Nones for any other plugin.
 
     The recorder is closed once the handler returns, so a gateway the handler kept, as in a
     module-level copy, makes no calls in a later event. It allows an agent run's ceiling of
-    model calls; the call's own gRPC deadline, when home-app sets one, bounds its time.
+    model calls, within the shorter of ``HANDLER_CALL_SECONDS`` and the call's
+    ``time_remaining``, less the deadline margin an agent run keeps.
     """
     if not secrets.get(GATEWAY_KEY_SECRET):
         return None, None
     recorder = RunRecorder(max_model_calls=MAX_MODEL_CALLS)
+    recorder.deadline = monotonic() + min(
+        HANDLER_CALL_SECONDS,
+        time_remaining if time_remaining is not None else HANDLER_CALL_SECONDS,
+    )
     try:
         gateway = gateway_from_plugin_secrets(
             secrets, instance=CUSTOMER_IDENTIFIER, plugin=plugin_name, agent="", recorder=recorder
@@ -635,9 +647,14 @@ class PluginRunner(PluginRunnerServicer):
                         if not handler.accept_event():
                             continue
                         relevant_plugin_handlers.append(handler_class)
-                        handler.gateway, recorder = handler_gateway(
-                            plugin.get("secrets") or {}, base_plugin_name
+                        gateway, recorder = handler_gateway(
+                            plugin.get("secrets") or {},
+                            base_plugin_name,
+                            context.time_remaining() if context is not None else None,
                         )
+                        # A handler may define its own `gateway`; a plugin with no key keeps it.
+                        if gateway is not None:
+                            handler.gateway = gateway
 
                         classname = (
                             handler.__class__.__name__
