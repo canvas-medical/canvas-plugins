@@ -64,17 +64,13 @@ _SKIPPED_BECAUSE = {
 # What the person does about a deployment refusal, by its code, printed after its sentence.
 _NEXT_STEP = {
     "dependency_unresolved": (
-        "Next step: the publisher of the plugin this depends on has to push or release a "
-        "version its pin admits. Run this command again once they have."
+        "Next step: check the dependency's name, publisher and version in the manifest. If they "
+        "are right, ask its publisher to push or release a version the pin admits."
     ),
     "out_of_scope": (
         f"Next step: deploy with a person's credentials (unset {auth.SERVICE_TOKEN_ENV} and "
         "run `canvas login`), or, when the deploy depends on other plugins, install those on "
         "the instance first."
-    ),
-    "dependency_required": (
-        "Next step: uninstall or disable the plugins that depend on it first, then run this "
-        "command again."
     ),
 }
 
@@ -640,8 +636,8 @@ def _dispatch(
     the command did not name. The request is resent as it was, each entry keeping
     its ref or version, with the named plugins it did not hold added by version.
     Under ``--yes``, without a TTY, or for a request that already named several
-    plugins, the refusal stands. Any other refusal with a known code is followed by
-    its next step.
+    plugins, the refusal stands. A refusal whose code is in ``_NEXT_STEP`` is followed
+    by its next step.
     """
     try:
         deployment = client.create_deployment(action, plugins, instances)

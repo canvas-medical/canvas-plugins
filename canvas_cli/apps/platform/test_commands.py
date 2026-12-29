@@ -2618,7 +2618,10 @@ def test_deploy_surfaces_a_refused_dispatch(
 @pytest.mark.parametrize(
     ("code", "next_step"),
     [
-        ("dependency_unresolved", "the publisher of the plugin this depends on has to push or"),
+        (
+            "dependency_unresolved",
+            "check the dependency's name, publisher and version in the manifest",
+        ),
         ("out_of_scope", "deploy with a person's credentials (unset CANVAS_PLATFORM_TOKEN"),
     ],
 )
@@ -3305,26 +3308,29 @@ def test_uninstall_of_a_managed_plugin_dispatches_an_uninstall(
     }
 
 
-def test_uninstall_of_a_plugin_others_need_prints_the_next_step(
-    requests_mock: requests_mock_module.Mocker, managed_plugin: None
+@pytest.mark.parametrize(
+    ("command", "sentence"),
+    [
+        ("uninstall", f"forms needs {NAME}. Uninstall forms from acme-staging first."),
+        ("disable", f"forms needs {NAME}. Disable forms on acme-staging first."),
+        ("enable", f"{NAME} needs core, which this leaves disabled. Enable core first."),
+    ],
+)
+def test_a_dependency_required_refusal_prints_only_platforms_sentence(
+    requests_mock: requests_mock_module.Mocker, managed_plugin: None, command: str, sentence: str
 ) -> None:
-    """A `dependency_required` refusal prints platform's sentence, then to remove the
-    dependents first.
-    """
-    sentence = f"forms on acme-staging needs {NAME}."
+    """Platform's sentence already says what to do first, which differs by action."""
     requests_mock.post(
         f"{API}/deployments",
-        status_code=400,
+        status_code=409,
         json={"error": sentence, "code": "dependency_required"},
     )
 
-    result = split_runner.invoke(app, ["uninstall", NAME, "--instance", "acme-staging"])
+    result = split_runner.invoke(app, [command, NAME, "--instance", "acme-staging"])
 
     assert result.exit_code == 1
-    assert (
-        f"Error: {sentence}\nNext step: uninstall or disable the plugins that depend on it "
-        "first, then run this command again."
-    ) in result.stderr
+    assert f"Error: {sentence}" in result.stderr
+    assert "Next step" not in result.stderr
 
 
 @patch("canvas_cli.apps.platform.commands.instance_plugin.uninstall")
