@@ -190,8 +190,9 @@ Plugin = TypedDict(
     },
 )
 
-# glibc's call to return freed memory to the operating system; other C libraries lack it
-_malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None)
+# glibc's call to return freed memory to the operating system; other C libraries lack it.
+# The canvas CLI imports this module on Windows, where CDLL(None) raises.
+_malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None) if sys.platform == "linux" else None
 
 # a global dictionary of loaded plugins
 LOADED_PLUGINS: dict[str, Plugin] = {}
@@ -2146,6 +2147,10 @@ def reconcile_plugins(specified_plugin_paths: list[str] | None = None) -> None:
                 else:
                     log.exception(f"Unexpected error loading plugin from '{plugin_path}'")
                 sentry_sdk.capture_exception(e)
+
+        # Free this plugin's old version before the next plugin loads, so that only one
+        # plugin at a time has two versions in memory.
+        release_replaced_plugins()
 
     # if a plugin has been uninstalled/disabled remove it from LOADED_PLUGINS
     for name, plugin in LOADED_PLUGINS.copy().items():

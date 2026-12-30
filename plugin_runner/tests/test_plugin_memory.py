@@ -3,7 +3,9 @@
 import gc
 import json
 import logging
+import os
 import shutil
+import subprocess
 import sys
 import tracemalloc
 import weakref
@@ -14,6 +16,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+import plugin_runner.plugin_runner as plugin_runner_module
 from canvas_sdk.events import EventRequest, EventType
 from plugin_runner.plugin_runner import (
     EVENT_HANDLER_MAP,
@@ -25,6 +28,7 @@ from plugin_runner.plugin_runner import (
 from settings import PLUGIN_DIRECTORY
 
 PLUGIN_NAME = "reload_memory_plugin"
+OTHER_PLUGIN_NAME = "other_reload_memory_plugin"
 PLUGIN_PATH = Path(PLUGIN_DIRECTORY) / PLUGIN_NAME
 MODULE_COUNT = 20
 MODULE_BYTES = 200_000
@@ -44,39 +48,41 @@ class Handler(BaseHandler):
 """
 
 
-def write_plugin(version: str, handler_modules: tuple[str, ...] = ("main",)) -> None:
+def write_plugin(
+    version: str,
+    handler_modules: tuple[str, ...] = ("main",),
+    name: str = PLUGIN_NAME,
+) -> None:
     """Write a version of a plugin whose modules each hold a large constant."""
-    shutil.rmtree(PLUGIN_PATH, ignore_errors=True)
-    PLUGIN_PATH.mkdir(parents=True)
-    (PLUGIN_PATH / "__init__.py").write_text("")
+    path = Path(PLUGIN_DIRECTORY) / name
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    (path / "__init__.py").write_text("")
 
     for index in range(MODULE_COUNT):
-        (PLUGIN_PATH / f"part_{index}.py").write_text(
+        (path / f"part_{index}.py").write_text(
             f'DATA = "{index % 10}" * {MODULE_BYTES}\n\n\ndef read():\n    return DATA\n'
         )
 
     imports = "\n".join(
-        f"from {PLUGIN_NAME}.part_{index} import read as read_{index}"
-        for index in range(MODULE_COUNT)
+        f"from {name}.part_{index} import read as read_{index}" for index in range(MODULE_COUNT)
     )
 
     for module in handler_modules:
-        (PLUGIN_PATH / f"{module}.py").write_text(
-            HANDLER_SOURCE.format(imports=imports, version=version)
-        )
+        (path / f"{module}.py").write_text(HANDLER_SOURCE.format(imports=imports, version=version))
 
     manifest = {
         "sdk_version": "0.1.4",
         "plugin_version": version,
-        "name": PLUGIN_NAME,
+        "name": name,
         "components": {
             "handlers": [
-                {"class": f"{PLUGIN_NAME}.{module}:Handler", "description": ""}
+                {"class": f"{name}.{module}:Handler", "description": ""}
                 for module in handler_modules
             ]
         },
     }
-    (PLUGIN_PATH / "CANVAS_MANIFEST.json").write_text(json.dumps(manifest))
+    (path / "CANVAS_MANIFEST.json").write_text(json.dumps(manifest))
 
 
 def send(action: str, plugin: str | None = PLUGIN_NAME) -> None:
@@ -100,9 +106,9 @@ def send(action: str, plugin: str | None = PLUGIN_NAME) -> None:
         synchronize_plugins(run_once=True)
 
 
-def loaded_module(name: str) -> weakref.ref[ModuleType]:
+def loaded_module(name: str, plugin: str = PLUGIN_NAME) -> weakref.ref[ModuleType]:
     """Return a weak reference to a module from the most recent load."""
-    return weakref.ref(sys.modules[f"{PLUGIN_NAME}.{name}"])
+    return weakref.ref(sys.modules[f"{plugin}.{name}"])
 
 
 def handled_by() -> list[str]:
@@ -124,8 +130,10 @@ def only_explicit_collection() -> Generator[None, None, None]:
         yield
     finally:
         gc.enable()
-        send("unload")
-        shutil.rmtree(PLUGIN_PATH, ignore_errors=True)
+
+        for name in (PLUGIN_NAME, OTHER_PLUGIN_NAME):
+            send("unload", name)
+            shutil.rmtree(Path(PLUGIN_DIRECTORY) / name, ignore_errors=True)
 
 
 @pytest.fixture
@@ -181,6 +189,34 @@ def test_reload_frees_a_handler_the_new_version_drops(plugin: str | None, db: No
     assert dropped() is None
 
 
+def test_reloading_all_plugins_frees_each_before_loading_the_next(db: None) -> None:
+    """Only one plugin at a time has two versions in memory."""
+    names = (PLUGIN_NAME, OTHER_PLUGIN_NAME)
+
+    for name in names:
+        write_plugin("1", name=name)
+
+    send("reload", None)
+    replaced = {name: loaded_module("part_0", name) for name in names}
+    real_import = plugin_runner_module.import_plugin
+    imported: list[str] = []
+    still_in_memory: list[str] = []
+
+    def import_and_check(path: Path) -> bool:
+        still_in_memory.extend(name for name in imported if replaced[name]() is not None)
+
+        if path.name in names:
+            imported.append(path.name)
+
+        return real_import(path)
+
+    with patch("plugin_runner.plugin_runner.import_plugin", import_and_check):
+        send("reload", None)
+
+    assert sorted(imported) == sorted(names)
+    assert still_in_memory == []
+
+
 def test_repeated_failed_reloads_do_not_accumulate(no_log_records: None, db: None) -> None:
     """Each failed load is freed by the next one, and the serving version is kept."""
     write_plugin("1")
@@ -230,3 +266,37 @@ def test_freed_memory_goes_back_to_the_operating_system(has_trim: bool) -> None:
     assert [call[0] for call in calls.mock_calls] == (
         ["collect", "trim"] if has_trim else ["collect"]
     )
+
+
+WINDOWS_IMPORT = """
+import ctypes
+import importlib
+import sys
+
+import plugin_runner.plugin_runner as runner
+
+
+def refuse(name, *args, **kwargs):
+    raise TypeError(f"LoadLibrary() argument 1 must be str, not {type(name).__name__}")
+
+
+ctypes.CDLL = refuse
+sys.platform = "win32"
+importlib.reload(runner)
+assert runner._malloc_trim is None
+runner.release_replaced_plugins()
+"""
+
+
+def test_the_module_loads_on_windows() -> None:
+    """The canvas CLI imports this module on Windows, where CDLL(None) raises."""
+    result = subprocess.run(
+        [sys.executable, "-c", WINDOWS_IMPORT],
+        cwd=Path(plugin_runner_module.__file__).parent.parent,
+        env={**os.environ, "IS_TESTING": "1"},
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
