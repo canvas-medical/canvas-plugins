@@ -1,6 +1,15 @@
 # CHANGELOG
 
 
+## v1.39.0 (2026-12-30)
+
+### Features
+
+- Add the ShareReceiptToPortal effect and PATIENT_RECEIPT_CREATED event
+  ([#2089](https://github.com/canvas-medical/canvas-plugins/pull/2089),
+  [`a8efa8c`](https://github.com/canvas-medical/canvas-plugins/commit/a8efa8c0a5168508f09db81c15a581616188eeb6))
+
+
 ## v1.38.0 (2026-12-29)
 
 ### Features
