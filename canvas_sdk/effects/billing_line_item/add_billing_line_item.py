@@ -1,6 +1,8 @@
 from typing import Any
 from uuid import UUID
 
+from pydantic import Field
+
 from canvas_sdk.commands.constants import Coding
 from canvas_sdk.effects.base import EffectType, _BaseEffect
 
@@ -19,7 +21,7 @@ class AddBillingLineItem(_BaseEffect):
     units: int | None = 1
     assessment_ids: list[str] = []
     modifiers: list[Coding] = []
-    charge_description_id: str | UUID | None = None
+    charge_description_id: UUID | None = Field(default=None, strict=False)
 
     @property
     def values(self) -> dict[str, Any]:
