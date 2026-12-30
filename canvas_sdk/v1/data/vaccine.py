@@ -1,3 +1,4 @@
+from django.core.validators import RegexValidator
 from django.db import models
 
 from canvas_sdk.v1.data.base import IdentifiableModel, TimestampedModel
@@ -78,8 +79,19 @@ class Vaccine(TimestampedModel, IdentifiableModel):
     short_name = models.CharField(max_length=17000)
     inventory = models.CharField(max_length=100)
     ndc_code = models.CharField(max_length=255)
-    ndc_dosage = models.CharField(max_length=100)
-    ndc_measure = models.CharField(max_length=2, choices=NDCMeasure.choices)
+    ndc_dosage = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        # The lookahead needs a digit other than 0 somewhere, so 0 and 0.0 are refused.
+        validators=[
+            RegexValidator(
+                r"\A(?=.*[1-9])[0-9]+(\.[0-9]+)?\Z",
+                "Enter the dosage as a number only, above 0, such as 2 or 0.5.",
+            )
+        ],
+    )
+    ndc_measure = models.CharField(max_length=2, choices=NDCMeasure.choices, blank=True, default="")
     mvx_code = models.CharField(max_length=255, choices=VaccineManufacturer.choices)
     route = models.CharField(max_length=255)
     active = models.BooleanField()
