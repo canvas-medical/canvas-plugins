@@ -1,5 +1,7 @@
 import base64
 import contextvars
+import ctypes
+import gc
 import json
 import os
 import pathlib
@@ -7,6 +9,7 @@ import pkgutil
 import signal
 import sys
 import threading
+import typing
 import warnings
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
@@ -187,6 +190,10 @@ Plugin = TypedDict(
         "usage_units": NotRequired[frozenset[str]],
     },
 )
+
+# glibc's call to return freed memory to the operating system; other C libraries lack it.
+# The canvas CLI imports this module on Windows, where CDLL(None) raises.
+_malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None) if sys.platform == "linux" else None
 
 # a global dictionary of loaded plugins
 LOADED_PLUGINS: dict[str, Plugin] = {}
@@ -1247,8 +1254,36 @@ def synchronize_plugins(run_once: bool = False) -> None:
                 log.exception(f"synchronize_plugins: {message}")
                 sentry_sdk.capture_exception(e)
 
+        # The functions above have returned, so none of their locals keep the replaced
+        # version reachable.
+        release_replaced_plugins()
+
         if run_once:
             break
+
+
+def release_replaced_plugins() -> None:
+    """Free the plugin versions that a reload or unload replaced.
+
+    A plugin's modules, functions, and sandbox scopes refer to each other in cycles, so
+    only the cyclic garbage collector can free them. Its automatic full collections are
+    too rare to keep up with reloads: they wait until enough new objects accumulate
+    relative to everything the runner has loaded.
+
+    `typing` caches the results of subscriptions such as `Optional[SomeClass]` for the whole
+    process, and one cached entry keeps a plugin's class, its module, and everything that
+    module imported reachable. The caches only save time, so they are emptied first.
+
+    The old version serves until the new one has loaded, so both are in memory at once.
+    glibc keeps the pages freed afterwards unless it is asked to return them.
+    """
+    for clear_cache in typing._cleanups:  # type: ignore[attr-defined]
+        clear_cache()
+
+    gc.collect()
+
+    if _malloc_trim is not None:
+        _malloc_trim(0)
 
 
 def synchronize_plugins_and_report_errors() -> None:
@@ -2120,6 +2155,10 @@ def reconcile_plugins(specified_plugin_paths: list[str] | None = None) -> None:
                 else:
                     log.exception(f"Unexpected error loading plugin from '{plugin_path}'")
                 sentry_sdk.capture_exception(e)
+
+        # Free this plugin's old version before the next plugin loads, so that only one
+        # plugin at a time has two versions in memory.
+        release_replaced_plugins()
 
     # if a plugin has been uninstalled/disabled remove it from LOADED_PLUGINS
     for name, plugin in LOADED_PLUGINS.copy().items():
