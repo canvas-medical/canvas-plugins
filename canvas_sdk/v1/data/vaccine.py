@@ -49,6 +49,16 @@ class VaccineManufacturer(models.TextChoices):
     WYETH = "WAL", "Wyeth"
 
 
+class NDCMeasure(models.TextChoices):
+    """Unit a claim counts the quantity of a drug in."""
+
+    MILLILITER = "ML", "Milliliter (ML)"
+    UNIT = "UN", "Unit (UN)"
+    GRAM = "GR", "Gram (GR)"
+    INTERNATIONAL_UNIT = "F2", "International unit (F2)"
+    MILLIGRAM = "ME", "Milligram (ME)"
+
+
 class Vaccine(TimestampedModel, IdentifiableModel):
     """A vaccine that can be administered."""
 
@@ -69,7 +79,7 @@ class Vaccine(TimestampedModel, IdentifiableModel):
     inventory = models.CharField(max_length=100)
     ndc_code = models.CharField(max_length=255)
     ndc_dosage = models.CharField(max_length=100)
-    ndc_measure = models.CharField(max_length=2)
+    ndc_measure = models.CharField(max_length=2, choices=NDCMeasure.choices)
     mvx_code = models.CharField(max_length=255, choices=VaccineManufacturer.choices)
     route = models.CharField(max_length=255)
     active = models.BooleanField()
@@ -99,6 +109,7 @@ class VaccineLot(TimestampedModel, IdentifiableModel):
 
 
 __exports__ = (
+    "NDCMeasure",
     "Vaccine",
     "VaccineLot",
     "VaccineManufacturer",

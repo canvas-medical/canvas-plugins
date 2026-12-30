@@ -8,7 +8,8 @@ import pytest
 from pydantic import ValidationError
 
 from canvas_sdk.effects import EffectType
-from canvas_sdk.effects.claim_line_item import NDCMeasure, UpdateClaimLineItem
+from canvas_sdk.effects.claim_line_item import UpdateClaimLineItem
+from canvas_sdk.v1.data import NDCMeasure
 
 
 @pytest.fixture

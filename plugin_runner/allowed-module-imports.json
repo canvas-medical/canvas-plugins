@@ -679,7 +679,6 @@
     "RemoveClaimLabel"
   ],
   "canvas_sdk.effects.claim_line_item": [
-    "NDCMeasure",
     "UpdateClaimLineItem"
   ],
   "canvas_sdk.effects.claim_queue": [
@@ -1555,6 +1554,7 @@
     "MessageAttachment",
     "MessageTransmission",
     "ModelExtension",
+    "NDCMeasure",
     "NamespaceWriteDenied",
     "NewLineItemAdjustment",
     "NewLineItemPayment",
@@ -2427,6 +2427,7 @@
     "CanvasUser"
   ],
   "canvas_sdk.v1.data.vaccine": [
+    "NDCMeasure",
     "Vaccine",
     "VaccineLot",
     "VaccineManufacturer"

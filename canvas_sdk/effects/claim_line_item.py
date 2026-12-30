@@ -1,5 +1,4 @@
 from decimal import Decimal
-from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
@@ -7,17 +6,7 @@ from pydantic import Field
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.effects.base import EffectType, _BaseEffect
-from canvas_sdk.v1.data import ClaimLineItem
-
-
-class NDCMeasure(StrEnum):
-    """Unit a claim counts the quantity of a drug in."""
-
-    MILLILITER = "ML"
-    UNIT = "UN"
-    GRAM = "GR"
-    INTERNATIONAL_UNIT = "F2"
-    MILLIGRAM = "ME"
+from canvas_sdk.v1.data import ClaimLineItem, NDCMeasure
 
 
 class UpdateClaimLineItem(_BaseEffect):
@@ -84,4 +73,4 @@ class UpdateClaimLineItem(_BaseEffect):
         return errors
 
 
-__exports__ = ("NDCMeasure", "UpdateClaimLineItem")
+__exports__ = ("UpdateClaimLineItem",)
