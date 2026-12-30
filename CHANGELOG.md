@@ -1,6 +1,34 @@
 # CHANGELOG
 
 
+## v1.39.0 (2026-12-30)
+
+### Features
+
+- Add the ShareReceiptToPortal effect and PATIENT_RECEIPT_CREATED event
+  ([#2089](https://github.com/canvas-medical/canvas-plugins/pull/2089),
+  [`a8efa8c`](https://github.com/canvas-medical/canvas-plugins/commit/a8efa8c0a5168508f09db81c15a581616188eeb6))
+
+
+## v1.38.0 (2026-12-29)
+
+### Features
+
+- Add an effect to refund a card payment, and card refund events
+  ([#2081](https://github.com/canvas-medical/canvas-plugins/pull/2081),
+  [`43efc5a`](https://github.com/canvas-medical/canvas-plugins/commit/43efc5a57cb9cf6e8cff4d9dd3bfa495d506076f))
+
+- **cli**: Accept a studio block and a parent lineage in CANVAS_MANIFEST.json
+  ([#2085](https://github.com/canvas-medical/canvas-plugins/pull/2085),
+  [`2edb135`](https://github.com/canvas-medical/canvas-plugins/commit/2edb1356e1368ec527e2ab22f59924e772c14304))
+
+Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>
+
+- **data**: Add card refunds and a charge's card brand and last four to the data module
+  ([#2080](https://github.com/canvas-medical/canvas-plugins/pull/2080),
+  [`6db761f`](https://github.com/canvas-medical/canvas-plugins/commit/6db761f63ad0999826b5aab3be5ede4de55e18a8))
+
+
 ## v1.37.0 (2026-12-18)
 
 ### Bug Fixes

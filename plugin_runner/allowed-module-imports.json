@@ -980,15 +980,25 @@
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod",
-    "PostClaimPayment"
+    "PostClaimPayment",
+    "RefundCardPayment",
+    "RefundReason",
+    "ShareReceiptToPortal"
   ],
   "canvas_sdk.effects.payment.base": [
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod"
   ],
+  "canvas_sdk.effects.payment.card_refund": [
+    "RefundCardPayment",
+    "RefundReason"
+  ],
   "canvas_sdk.effects.payment.post_claim_payment": [
     "PostClaimPayment"
+  ],
+  "canvas_sdk.effects.payment.share_receipt_to_portal": [
+    "ShareReceiptToPortal"
   ],
   "canvas_sdk.effects.payment.stored_card_charge": [
     "ChargeStoredCard"
@@ -1362,6 +1372,9 @@
     "CancelPrescriptionResponse",
     "CancelPrescriptionStatus",
     "CanvasUser",
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
     "CarePlan",
     "CarePlanCoding",
     "CarePlanIntent",
@@ -2215,6 +2228,9 @@
     "PaymentCard"
   ],
   "canvas_sdk.v1.data.payment_collection": [
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
     "CreditCardCharge",
     "CreditCardChargeState",
     "PaymentCollection",
