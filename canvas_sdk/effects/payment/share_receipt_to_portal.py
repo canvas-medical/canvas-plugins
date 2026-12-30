@@ -1,6 +1,7 @@
 from typing import Any
 from uuid import UUID
 
+from pydantic import Field
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.effects import EffectType, _BaseEffect
@@ -25,7 +26,7 @@ class ShareReceiptToPortal(_BaseEffect):
     class Meta:
         effect_type = EffectType.REVENUE__RECEIPT__SHARE_TO_PORTAL
 
-    receipt_id: UUID | str
+    receipt_id: UUID = Field(strict=False)
     message: str | None = None
 
     def _get_error_details(self, method: Any) -> list[InitErrorDetails]:

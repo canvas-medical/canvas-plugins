@@ -44,4 +44,4 @@ def test_a_receipt_that_cant_be_sent_is_refused(fields: dict, reason: str) -> No
 def test_a_receipt_that_doesnt_exist_is_refused() -> None:
     """An unknown receipt id is refused."""
     with pytest.raises(ValidationError, match="does not exist"):
-        ShareReceiptToPortal(receipt_id="00000000-0000-0000-0000-000000000000").apply()
+        ShareReceiptToPortal(receipt_id="00000000-0000-0000-0000-000000000000").apply()  # type: ignore[arg-type]
