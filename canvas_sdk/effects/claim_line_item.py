@@ -32,7 +32,7 @@ class UpdateClaimLineItem(_BaseEffect):
     linked_diagnosis_codes: list[str | UUID] | None = None
     charge: float | None = None
     ndc_code: str | None = None
-    ndc_dosage: Decimal | None = Field(default=None, gt=0)
+    ndc_dosage: Decimal | None = Field(default=None, gt=0, max_digits=15)
     ndc_measure: NDCMeasure | None = None
 
     @property

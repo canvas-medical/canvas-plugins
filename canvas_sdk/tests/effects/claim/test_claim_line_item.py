@@ -165,7 +165,16 @@ def test_payload_with_ndc_values(
     assert json.loads(payload.payload)["data"] == expected
 
 
-def test_ndc_dosage_must_be_above_zero() -> None:
-    """A claim can't bill a dose of nothing."""
-    with pytest.raises(ValidationError, match="greater than 0"):
-        UpdateClaimLineItem(claim_line_item_id="something-right", ndc_dosage=Decimal(0))
+@pytest.mark.parametrize(
+    ("dosage", "error"),
+    [
+        ("0", "greater than 0"),
+        # Written out in digits, these would each take about a gigabyte.
+        ("1E+999999999", "no more than 15 digits"),
+        ("1E-999999999", "no more than 15 digits"),
+    ],
+)
+def test_ndc_dosage_must_be_a_quantity_a_claim_can_carry(dosage: str, error: str) -> None:
+    """The dosage is above zero and short enough to write out."""
+    with pytest.raises(ValidationError, match=error):
+        UpdateClaimLineItem(claim_line_item_id="something-right", ndc_dosage=Decimal(dosage))
