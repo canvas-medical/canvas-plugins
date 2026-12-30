@@ -151,6 +151,7 @@ def test_requires_valid_linked_diagnosis_codes(mock_db_queries: dict[str, MagicM
             },
             {"ndc_code": "00006-4047-41", "ndc_dosage": "1.50", "ndc_measure": "ML"},
         ),
+        ({"ndc_measure": "ML"}, {"ndc_measure": "ML"}),
         # str() would give 1E+1, which Canvas refuses.
         ({"ndc_dosage": Decimal("1E+1")}, {"ndc_dosage": "10"}),
     ],
@@ -178,3 +179,10 @@ def test_ndc_dosage_must_be_a_quantity_a_claim_can_carry(dosage: str, error: str
     """The dosage is above zero and short enough to write out."""
     with pytest.raises(ValidationError, match=error):
         UpdateClaimLineItem(claim_line_item_id="something-right", ndc_dosage=Decimal(dosage))
+
+
+@pytest.mark.parametrize("measure", ["mL", "", "milliliter"])
+def test_ndc_measure_must_be_a_claim_unit(measure: Any) -> None:
+    """A string is accepted only when it is one of the enum's values."""
+    with pytest.raises(ValidationError, match="'ML', 'UN', 'GR', 'F2' or 'ME'"):
+        UpdateClaimLineItem(claim_line_item_id="something-right", ndc_measure=measure)
