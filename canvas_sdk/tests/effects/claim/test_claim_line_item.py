@@ -1,4 +1,6 @@
+import json
 from collections.abc import Generator
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -135,3 +137,19 @@ def test_requires_valid_linked_diagnosis_codes(mock_db_queries: dict[str, MagicM
 
     err_msg = repr(e.value)
     assert "ClaimLineItemDiagnosis ids do not correspond to the claim line item" in err_msg
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"ndc_code": "00006-4047-41", "ndc_dosage": "1.5", "ndc_measure": "ML"},
+        {"ndc_dosage": "1.5"},
+        {"ndc_code": "", "ndc_dosage": "", "ndc_measure": ""},
+    ],
+)
+def test_payload_with_ndc_values(
+    mock_db_queries: dict[str, MagicMock], values: dict[str, Any]
+) -> None:
+    """Only the NDC values given are sent, including a blank one, which clears the field."""
+    payload = UpdateClaimLineItem(claim_line_item_id="something-right", **values).apply()
+    assert json.loads(payload.payload)["data"] == values

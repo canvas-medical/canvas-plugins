@@ -18,6 +18,9 @@ class UpdateClaimLineItem(_BaseEffect):
     claim_line_item_id: str | UUID
     linked_diagnosis_codes: list[str | UUID] | None = None
     charge: float | None = None
+    ndc_code: str | None = None
+    ndc_dosage: str | None = None
+    ndc_measure: str | None = None
 
     @property
     def values(self) -> dict[str, Any]:
@@ -27,6 +30,9 @@ class UpdateClaimLineItem(_BaseEffect):
             v["charge"] = str(self.charge)
         if self.linked_diagnosis_codes is not None:
             v["linked_diagnosis_codes"] = [str(a) for a in self.linked_diagnosis_codes]
+        for field in ("ndc_code", "ndc_dosage", "ndc_measure"):
+            if (value := getattr(self, field)) is not None:
+                v[field] = value
         return v
 
     @property
