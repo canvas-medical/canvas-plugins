@@ -9,6 +9,7 @@ import pkgutil
 import signal
 import sys
 import threading
+import typing
 import warnings
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
@@ -1269,9 +1270,16 @@ def release_replaced_plugins() -> None:
     too rare to keep up with reloads: they wait until enough new objects accumulate
     relative to everything the runner has loaded.
 
+    `typing` caches the results of subscriptions such as `Optional[SomeClass]` for the whole
+    process, and one cached entry keeps a plugin's class, its module, and everything that
+    module imported reachable. The caches only save time, so they are emptied first.
+
     The old version serves until the new one has loaded, so both are in memory at once.
     glibc keeps the pages freed afterwards unless it is asked to return them.
     """
+    for clear_cache in typing._cleanups:  # type: ignore[attr-defined]
+        clear_cache()
+
     gc.collect()
 
     if _malloc_trim is not None:

@@ -240,6 +240,23 @@ def test_repeated_failed_reloads_do_not_accumulate(no_log_records: None, db: Non
         assert handled_by() == ["1"]
 
 
+def test_reload_frees_a_class_used_in_an_optional_annotation(db: None) -> None:
+    """`typing` caches Optional[SomeClass] for the process, which must not keep the class."""
+    write_plugin("1")
+    (PLUGIN_PATH / "part_0.py").write_text(
+        "from typing import Optional\n\n\n"
+        "class Record:\n    pass\n\n\n"
+        "def read(record: Optional[Record] = None):\n    return record\n"
+    )
+    send("reload")
+    replaced = weakref.ref(sys.modules[f"{PLUGIN_NAME}.part_0"].Record)
+
+    send("reload")
+
+    assert handled_by() == ["1"]
+    assert replaced() is None
+
+
 def test_unload_frees_the_plugin(db: None) -> None:
     """An unloaded plugin leaves none of its modules in memory."""
     write_plugin("1")
