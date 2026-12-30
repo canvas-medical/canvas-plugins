@@ -679,6 +679,7 @@
     "RemoveClaimLabel"
   ],
   "canvas_sdk.effects.claim_line_item": [
+    "NDCMeasure",
     "UpdateClaimLineItem"
   ],
   "canvas_sdk.effects.claim_queue": [

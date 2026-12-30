@@ -1,10 +1,23 @@
+from decimal import Decimal
+from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
+from pydantic import Field
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.effects.base import EffectType, _BaseEffect
 from canvas_sdk.v1.data import ClaimLineItem
+
+
+class NDCMeasure(StrEnum):
+    """Unit a claim counts the quantity of a drug in."""
+
+    MILLILITER = "ML"
+    UNIT = "UN"
+    GRAM = "GR"
+    INTERNATIONAL_UNIT = "F2"
+    MILLIGRAM = "ME"
 
 
 class UpdateClaimLineItem(_BaseEffect):
@@ -19,8 +32,8 @@ class UpdateClaimLineItem(_BaseEffect):
     linked_diagnosis_codes: list[str | UUID] | None = None
     charge: float | None = None
     ndc_code: str | None = None
-    ndc_dosage: str | None = None
-    ndc_measure: str | None = None
+    ndc_dosage: Decimal | None = Field(default=None, gt=0)
+    ndc_measure: NDCMeasure | None = None
 
     @property
     def values(self) -> dict[str, Any]:
@@ -30,9 +43,12 @@ class UpdateClaimLineItem(_BaseEffect):
             v["charge"] = str(self.charge)
         if self.linked_diagnosis_codes is not None:
             v["linked_diagnosis_codes"] = [str(a) for a in self.linked_diagnosis_codes]
-        for field in ("ndc_code", "ndc_dosage", "ndc_measure"):
-            if (value := getattr(self, field)) is not None:
-                v[field] = value
+        if self.ndc_code is not None:
+            v["ndc_code"] = self.ndc_code
+        if self.ndc_dosage is not None:
+            v["ndc_dosage"] = format(self.ndc_dosage, "f")
+        if self.ndc_measure is not None:
+            v["ndc_measure"] = self.ndc_measure.value
         return v
 
     @property
@@ -68,4 +84,4 @@ class UpdateClaimLineItem(_BaseEffect):
         return errors
 
 
-__exports__ = ("UpdateClaimLineItem",)
+__exports__ = ("NDCMeasure", "UpdateClaimLineItem")

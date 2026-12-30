@@ -1,5 +1,6 @@
 import json
 from collections.abc import Generator
+from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -7,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from canvas_sdk.effects import EffectType
-from canvas_sdk.effects.claim_line_item import UpdateClaimLineItem
+from canvas_sdk.effects.claim_line_item import NDCMeasure, UpdateClaimLineItem
 
 
 @pytest.fixture
@@ -140,16 +141,31 @@ def test_requires_valid_linked_diagnosis_codes(mock_db_queries: dict[str, MagicM
 
 
 @pytest.mark.parametrize(
-    "values",
+    ("values", "expected"),
     [
-        {"ndc_code": "00006-4047-41", "ndc_dosage": "1.5", "ndc_measure": "ML"},
-        {"ndc_dosage": "1.5"},
-        {"ndc_code": "", "ndc_dosage": "", "ndc_measure": ""},
+        (
+            {
+                "ndc_code": "00006-4047-41",
+                "ndc_dosage": Decimal("1.50"),
+                "ndc_measure": NDCMeasure.MILLILITER,
+            },
+            {"ndc_code": "00006-4047-41", "ndc_dosage": "1.50", "ndc_measure": "ML"},
+        ),
+        # str() would give 1E+1, which Canvas refuses.
+        ({"ndc_dosage": Decimal("1E+1")}, {"ndc_dosage": "10"}),
     ],
 )
 def test_payload_with_ndc_values(
-    mock_db_queries: dict[str, MagicMock], values: dict[str, Any]
+    mock_db_queries: dict[str, MagicMock],
+    values: dict[str, Any],
+    expected: dict[str, str],
 ) -> None:
-    """Only the NDC values given are sent, including a blank one, which clears the field."""
+    """Only the NDC values given are sent, with the dosage written out in digits."""
     payload = UpdateClaimLineItem(claim_line_item_id="something-right", **values).apply()
-    assert json.loads(payload.payload)["data"] == values
+    assert json.loads(payload.payload)["data"] == expected
+
+
+def test_ndc_dosage_must_be_above_zero() -> None:
+    """A claim can't bill a dose of nothing."""
+    with pytest.raises(ValidationError, match="greater than 0"):
+        UpdateClaimLineItem(claim_line_item_id="something-right", ndc_dosage=Decimal(0))
