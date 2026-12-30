@@ -103,6 +103,10 @@ class PrescribeCommand(_ReviewableCommandMixin, _SendableCommandMixin, _Assessme
             )
             return [self._create_error_detail("value", message, self.fdb_code)]
 
+        if not self.fdb_code["code"].strip():
+            message = "A medication coding needs its 'code'."
+            return [self._create_error_detail("value", message, self.fdb_code)]
+
         if system == CodeSystems.FULLSCRIPT and not self.fdb_code.get("display", "").strip():
             message = "A Fullscript product needs its 'display', the product name."
             return [self._create_error_detail("value", message, self.fdb_code)]

@@ -10,7 +10,7 @@ from canvas_generated.messages.effects_pb2 import EffectType
 from canvas_sdk.commands.commands.adjust_prescription import AdjustPrescriptionCommand
 from canvas_sdk.commands.commands.prescribe import PrescribeCommand
 from canvas_sdk.commands.commands.refill import RefillCommand
-from canvas_sdk.commands.constants import Coding
+from canvas_sdk.commands.constants import CodeSystems, Coding
 
 NOTE_UUID = "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d"
 COMMAND_UUID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed"
@@ -385,3 +385,14 @@ def test_refill_and_adjust_prescription_take_only_a_bare_fdb_code(
     """A refill names a medication already on the chart by its FDB code, so a coding is refused."""
     with pytest.raises(ValidationError):
         command_cls(note_uuid=NOTE_UUID, fdb_code=FULLSCRIPT_PRODUCT)
+
+
+@pytest.mark.parametrize("system", [CodeSystems.FDB, CodeSystems.FULLSCRIPT])
+@pytest.mark.parametrize("code", ["", "  "])
+def test_a_medication_coding_needs_its_code(system: str, code: str) -> None:
+    """A coding with a blank code names no medication, so it is refused."""
+    coding = Coding(system=system, code=code, display="Magnesium Glycinate 120mg")
+    command = PrescribeCommand(note_uuid=NOTE_UUID, fdb_code=coding)
+
+    with pytest.raises(ValidationError, match="needs its 'code'"):
+        command.originate()
