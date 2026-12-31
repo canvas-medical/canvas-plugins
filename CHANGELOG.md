@@ -1,6 +1,23 @@
 # CHANGELOG
 
 
+## v1.40.0 (2026-12-31)
+
+### Bug Fixes
+
+- **plugin-runner**: Free the replaced plugin version after a reload or unload
+  ([#2098](https://github.com/canvas-medical/canvas-plugins/pull/2098),
+  [`8a2638f`](https://github.com/canvas-medical/canvas-plugins/commit/8a2638f104d78e21803081b97a0361d53b9790ed))
+
+Co-authored-by: Claude Opus 5.6 <noreply@anthropic.com>
+
+### Features
+
+- **data**: Add Staff.has_permission
+  ([#2105](https://github.com/canvas-medical/canvas-plugins/pull/2105),
+  [`5a15124`](https://github.com/canvas-medical/canvas-plugins/commit/5a15124eef3c36ed77cf36f6a347b83beeead052))
+
+
 ## v1.39.0 (2026-12-30)
 
 ### Features
