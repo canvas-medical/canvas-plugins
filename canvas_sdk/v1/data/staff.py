@@ -150,11 +150,15 @@ class Staff(TimestampedModel):
         """Whether the staff member currently holds a Canvas permission.
 
         Permissions come from the staff member's groups, from grants to their login, and in full
-        for an active superuser. Staff with no login, or a deactivated one, hold none. Each call
-        runs one query, so a change to the staff member's groups applies to the next call.
+        for an active superuser. Staff with no login, or whose login or staff record is
+        deactivated, hold none. Each call runs one query, so a change to the staff member's groups
+        applies to the next call.
 
         Args:
-            permission: The permission as ``app_label.codename``, for example ``api.view_note``.
+            permission: The permission as ``app_label.codename``, for example ``api.view_note``. A
+                name Canvas does not have, such as a misspelled one, answers False with no error.
+                ``api.deny_admin_access`` takes access away, and superusers show it as held
+                although Canvas does not apply it to them.
 
         Returns:
             bool: True if the staff member holds the permission.
@@ -165,7 +169,8 @@ class Staff(TimestampedModel):
 class StaffPermission(Model):
     """A Canvas permission a staff member holds, as ``app_label.codename``.
 
-    One row per staff member and permission, however many groups grant it.
+    One row per staff member and permission, however many groups grant it. Look rows up by staff
+    member and permission: ``dbid`` is only a key, and a lookup by it is slow.
     """
 
     class Meta:
