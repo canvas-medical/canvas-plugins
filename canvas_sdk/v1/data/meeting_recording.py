@@ -11,8 +11,6 @@ class MeetingRecordingStatus(models.TextChoices):
     """Where a meeting recording is, in the order a recording that goes well passes through."""
 
     REQUESTED = "requested", "Requested"
-    JOINING = "joining", "Joining"
-    WAITING_ROOM = "waiting_room", "In the waiting room"
     AWAITING_PERMISSION = "awaiting_permission", "Waiting for permission to record"
     RECORDING = "recording", "Recording"
     UPLOADING = "uploading", "Uploading"
@@ -21,10 +19,37 @@ class MeetingRecordingStatus(models.TextChoices):
 
 
 class MeetingRecording(TimestampedModel, IdentifiableModel):
-    """A video meeting Canvas was asked to join and record for a note.
+    """A Zoom meeting Canvas was asked to record for a note.
 
-    ``failure_reason`` is a short code, such as ``recording_refused``, set only when ``status``
-    is ``failed``. The audio is in ``files`` once ``status`` is ``completed``.
+    The audio is in ``files`` once ``status`` is ``completed``. ``end_reason`` is a short code,
+    set when ``status`` is ``completed`` or ``failed``. New codes can be added, so treat one you
+    don't know as a recording that ended for some other reason.
+
+    Ended by plan:
+
+    - ``meeting_ended``, ``max_duration``
+    - ``guests_left``: everyone but the host's colleagues left, or someone new came after that
+    - ``stopped``: by ``StopMeetingRecording``
+    - ``stopped_in_zoom``, ``provider_left``: by the people in the meeting
+
+    Cut short, so the audio can lack the end of the meeting:
+
+    - ``recording_permission_withdrawn``, ``connection_lost``
+
+    Never started:
+
+    - ``zoom_not_connected``: the staff member has to connect their Zoom account again
+    - ``no_zoom_meeting``: the note's appointment has no Zoom invite link
+    - ``shared_meeting``: another patient's appointment around that time has the same link
+    - ``already_recording``: the same meeting is being recorded for another note
+    - ``meeting_not_started``, ``meeting_not_found``, ``not_the_host``, ``never_started``
+    - ``zoom_app_not_allowed``, ``zoom_plan_unsupported``, ``zoom_refused``, ``zoom_unavailable``
+    - ``recorder_unavailable``
+
+    Nothing was kept:
+
+    - ``nothing_recorded``, ``upload_failed``, ``recorder_lost``
+    - ``recording_revoked``: Zoom required the audio to be deleted
     """
 
     class Meta:
@@ -37,7 +62,7 @@ class MeetingRecording(TimestampedModel, IdentifiableModel):
         "v1.CanvasUser", on_delete=models.DO_NOTHING, related_name="meeting_recordings"
     )
     status = models.CharField(choices=MeetingRecordingStatus.choices, max_length=30)
-    failure_reason = models.CharField(max_length=100, blank=True)
+    end_reason = models.CharField(max_length=100, blank=True)
 
 
 class MeetingRecordingFile(TimestampedModel, IdentifiableModel):
