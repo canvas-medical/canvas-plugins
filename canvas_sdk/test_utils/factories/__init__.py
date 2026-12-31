@@ -270,6 +270,7 @@ from .staff import (
     StaffContactPointFactory,
     StaffFactory,
     StaffLicenseFactory,
+    StaffPermissionFactory,
     StaffPhotoFactory,
     StaffRoleFactory,
 )
@@ -536,6 +537,7 @@ __all__ = (
     "StaffLabAccountNumberFactory",
     "StaffLabAccountNumberStaffFactory",
     "StaffLicenseFactory",
+    "StaffPermissionFactory",
     "StaffPhotoFactory",
     "StaffRoleFactory",
     "TaskCommentFactory",

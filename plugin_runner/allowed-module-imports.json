@@ -1700,6 +1700,7 @@
     "StaffLabAccountNumberStaff",
     "StaffLicense",
     "StaffMetadata",
+    "StaffPermission",
     "StaffPhoto",
     "StaffRole",
     "StopMedicationEvent",
@@ -2406,6 +2407,7 @@
     "StaffExternalIdentifier",
     "StaffLicense",
     "StaffMetadata",
+    "StaffPermission",
     "StaffPhoto",
     "StaffRole"
   ],
