@@ -8,6 +8,7 @@ from canvas_sdk.v1.data import (
     StaffAddress,
     StaffContactPoint,
     StaffLicense,
+    StaffPermission,
     StaffPhoto,
     StaffRole,
 )
@@ -38,6 +39,17 @@ class StaffPhotoFactory(factory.django.DjangoModelFactory[StaffPhoto]):
 
     url = ""
     staff = factory.SubFactory("canvas_sdk.test_utils.factories.StaffFactory")
+
+
+class StaffPermissionFactory(factory.django.DjangoModelFactory[StaffPermission]):
+    """Factory for creating StaffPermission."""
+
+    class Meta:
+        model = StaffPermission
+        django_get_or_create = ("staff", "permission")
+
+    staff = factory.SubFactory("canvas_sdk.test_utils.factories.StaffFactory")
+    permission = "api.view_note"
 
 
 class StaffRoleFactory(factory.django.DjangoModelFactory[StaffRole]):

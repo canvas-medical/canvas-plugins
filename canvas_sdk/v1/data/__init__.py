@@ -373,6 +373,7 @@ from .staff import (
     StaffExternalIdentifier,
     StaffLicense,
     StaffMetadata,
+    StaffPermission,
     StaffPhoto,
     StaffRole,
 )
@@ -765,6 +766,7 @@ __all__ = __exports__ = (
     "StaffLabAccountNumberStaff",
     "StaffLicense",
     "StaffMetadata",
+    "StaffPermission",
     "StaffPhoto",
     "StaffRole",
     "StopMedicationEvent",

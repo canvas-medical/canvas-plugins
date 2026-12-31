@@ -26,6 +26,7 @@ The Canvas SDK provides the following built-in factories in `canvas_sdk.test_uti
 - **StaffAddressFactory** - Creates staff addresses
 - **StaffContactPointFactory** - Creates staff contact info
 - **StaffLicenseFactory** - Creates staff licenses
+- **StaffPermissionFactory** - Grants a staff member a permission, for `Staff.has_permission`
 - **StaffRoleFactory** - Creates staff role assignments
 - **NoteStateChangeEventFactory** - Creates note state change events
 
