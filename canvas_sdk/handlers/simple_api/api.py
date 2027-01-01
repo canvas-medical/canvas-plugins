@@ -4,6 +4,8 @@ import re
 from abc import ABC
 from base64 import b64decode
 from collections.abc import Callable
+from email.message import Message
+from email.utils import collapse_rfc2231_value
 from functools import cached_property
 from http import HTTPStatus
 from typing import Any, ClassVar, Literal, Protocol, TypeAlias, TypeVar, cast, runtime_checkable
@@ -162,6 +164,18 @@ class StoredFilePart(FormPart):
         )
 
 
+def parse_header_parameters(header_value: str) -> dict[str, str]:
+    """Return the parameters of a header value such as ``text/plain; charset=utf-8``.
+
+    Names are lowercased, quoted values are unquoted (a quoted value may contain ``;`` or
+    ``=``), RFC 2231 encoded values are decoded, and parameters without a value are skipped.
+    """
+    message = Message()
+    message["header"] = header_value
+    parameters = message.get_params(header="header") or []
+    return {name: collapse_rfc2231_value(value) for name, value in parameters[1:] if name and value}
+
+
 def parse_multipart_form(form: bytes, boundary: str) -> MultiDict[str, FormPart]:
     """Parse a multipart form and return a dict of string to list of form parts."""
     form_data: list[tuple[str, FormPart]] = []
@@ -187,19 +201,12 @@ def parse_multipart_form(form: bytes, boundary: str) -> MultiDict[str, FormPart]
             if header.lower().startswith("content-disposition: form-data;"):
                 # Iterate over the content disposition parameters to get the form name and
                 # filename
-                for parameter in header.split(";")[1:]:
-                    parameter_name, parameter_value = parameter.strip().split("=")
-
-                    # Strip the quotes from the value
-                    parameter_value = parameter_value[1:-1]
-
-                    if parameter_name == "name":
-                        name = parameter_value
-                    elif parameter_name == "filename":
-                        filename = parameter_value
+                parameters = parse_header_parameters(header.partition(":")[2])
+                name = parameters.get("name", name)
+                filename = parameters.get("filename", filename)
             elif header.lower().startswith("content-type"):
                 # Files will have a content type, so grab it
-                content_type = header.split(":")[1].strip()
+                content_type = header.partition(":")[2].strip()
 
         if not name or not value:
             raise RuntimeError("Invalid multipart/form-data request body")
@@ -250,11 +257,8 @@ class Request:
         content_type = self.headers.get("Content-Type")
         self._content_type_parameters = {}
         if content_type:
-            content_type, *parameters = content_type.split(";")
-            self.content_type = content_type.strip()
-            for parameter in parameters:
-                name, value = parameter.strip().split("=")
-                self._content_type_parameters[name] = value
+            self._content_type_parameters = parse_header_parameters(content_type)
+            self.content_type = content_type.partition(";")[0].strip()
         else:
             self.content_type = None
 
@@ -369,7 +373,10 @@ class Request:
             )
         elif self.content_type == "multipart/form-data":
             # Parse request bodies that are multipart forms
-            form_data = parse_multipart_form(self.body, self._content_type_parameters["boundary"])
+            boundary = self._content_type_parameters.get("boundary")
+            if not boundary:
+                raise RuntimeError("Invalid multipart/form-data request: no boundary")
+            form_data = parse_multipart_form(self.body, boundary)
         else:
             raise RuntimeError(f"Cannot parse content type {self.content_type} as form data")
 
