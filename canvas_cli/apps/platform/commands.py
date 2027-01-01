@@ -878,6 +878,8 @@ def _push_snapshot(
     name: str,
     platform: str,
     branch: str | None,
+    *,
+    allow_rollback: bool,
 ) -> str:
     """Register the plugin and push the package's committed contents as one new commit.
 
@@ -903,6 +905,7 @@ def _push_snapshot(
         platform,
         author=(me.get("name") or me["email"], me["email"]),
         default_branch=default,
+        allow_rollback=allow_rollback,
     )
 
 
@@ -917,6 +920,7 @@ def _push(
     snapshot: bool,
     branch: str | None,
     record_publisher: bool,
+    allow_rollback: bool,
 ) -> str:
     """Register the plugin, connect its repository and push HEAD to ``branch``.
 
@@ -926,7 +930,9 @@ def _push(
     Returns the pushed commit.
     """
     if snapshot:
-        return _push_snapshot(client, plugin_dir, publisher, name, platform, branch)
+        return _push_snapshot(
+            client, plugin_dir, publisher, name, platform, branch, allow_rollback=allow_rollback
+        )
     created = not git.in_repo(plugin_dir)
     git.ensure_repo(plugin_dir)
     if created:
@@ -1104,6 +1110,14 @@ def deploy(
             "repository's remotes alone."
         ),
     ),
+    allow_rollback: bool = typer.Option(
+        False,
+        "--allow-rollback",
+        help=(
+            "With --snapshot, push the snapshot even when HEAD lacks changes from the commit "
+            "the branch was last deployed from, rolling the plugin back, without asking."
+        ),
+    ),
     assume_yes: bool = typer.Option(
         False,
         "--yes",
@@ -1148,7 +1162,10 @@ def deploy(
     and config are untouched. A commit on `main` tagged `snapshot-baseline/...`
     counts as the last snapshot. It refuses when `main` has changes to the package,
     such as a catalog listing edited in Canvas Platform, that the snapshot would
-    replace, and asks at a terminal instead.
+    replace, and asks at a terminal instead. It also refuses when HEAD lacks changes
+    from the commit `main` was last deployed from, such as after deploying a dev
+    branch, since the snapshot would roll the plugin back. At a terminal it asks
+    instead, and --allow-rollback pushes it without asking.
 
     With --branch, deploy pushes HEAD, or the snapshot commit, to that branch on
     Canvas Platform rather than `main`, and deploys that commit. Platform deploys a
@@ -1170,7 +1187,7 @@ def deploy(
     products moving to a new major version of a dependency they share, install
     together. Each version is exact. Without a publisher, Canvas Platform finds the
     plugin by name. --plugin takes no plugin folder, --no-push, --push-only,
-    --snapshot or --branch.
+    --snapshot, --allow-rollback or --branch.
 
     With --plugin and --ref, each --plugin is written `[<publisher>/]<name>` and every
     named plugin deploys at that pushed branch or tag in one deployment, so
@@ -1198,6 +1215,7 @@ def deploy(
                 ("--no-push", no_push),
                 ("--push-only", push_only),
                 ("--snapshot", snapshot),
+                ("--allow-rollback", allow_rollback),
                 ("--branch", branch is not None),
             )
             if used
@@ -1221,6 +1239,10 @@ def deploy(
     if snapshot and (ref is not None or no_push):
         raise typer.BadParameter(
             "--snapshot pushes a new commit, so it takes no --ref or --no-push."
+        )
+    if allow_rollback and not snapshot:
+        raise typer.BadParameter(
+            "--allow-rollback only applies with --snapshot, which checks for rolling back."
         )
     if branch is not None and (ref is not None or no_push):
         raise typer.BadParameter(
@@ -1266,6 +1288,7 @@ def deploy(
             snapshot=snapshot,
             branch=branch,
             record_publisher=picked,
+            allow_rollback=allow_rollback,
         )
         print(f"To install this commit on an instance: canvas deploy {plugin_dir} --ref {sha}")
         return
@@ -1283,6 +1306,7 @@ def deploy(
             snapshot=snapshot,
             branch=branch,
             record_publisher=picked,
+            allow_rollback=allow_rollback,
         )
     else:
         deploy_ref = ref or "main"
