@@ -127,14 +127,14 @@ jobs:
       - uses: ./.github/actions/install-python-and-uv
 
       - name: Download SDK coverage data
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: coverage-data-py*
           path: coverage-data
           merge-multiple: true
 
       - name: Download example plugin coverage reports
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: coverage-plugin-*
           path: coverage-plugins
