@@ -1,4 +1,7 @@
+import json
 from collections.abc import Generator
+from decimal import Decimal
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -6,6 +9,7 @@ from pydantic import ValidationError
 
 from canvas_sdk.effects import EffectType
 from canvas_sdk.effects.claim_line_item import UpdateClaimLineItem
+from canvas_sdk.v1.data import NDCMeasure
 
 
 @pytest.fixture
@@ -135,3 +139,51 @@ def test_requires_valid_linked_diagnosis_codes(mock_db_queries: dict[str, MagicM
 
     err_msg = repr(e.value)
     assert "ClaimLineItemDiagnosis ids do not correspond to the claim line item" in err_msg
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        (
+            {
+                "ndc_code": "00006-4047-41",
+                "ndc_dosage": Decimal("1.50"),
+                "ndc_measure": NDCMeasure.MILLILITER,
+            },
+            {"ndc_code": "00006-4047-41", "ndc_dosage": "1.50", "ndc_measure": "ML"},
+        ),
+        ({"ndc_measure": "ML"}, {"ndc_measure": "ML"}),
+        # str() would give 1E+1, which Canvas refuses.
+        ({"ndc_dosage": Decimal("1E+1")}, {"ndc_dosage": "10"}),
+    ],
+)
+def test_payload_with_ndc_values(
+    mock_db_queries: dict[str, MagicMock],
+    values: dict[str, Any],
+    expected: dict[str, str],
+) -> None:
+    """Only the NDC values given are sent, with the dosage written out in digits."""
+    payload = UpdateClaimLineItem(claim_line_item_id="something-right", **values).apply()
+    assert json.loads(payload.payload)["data"] == expected
+
+
+@pytest.mark.parametrize(
+    ("dosage", "error"),
+    [
+        ("0", "greater than 0"),
+        # Written out in digits, these would each take about a gigabyte.
+        ("1E+999999999", "no more than 15 digits"),
+        ("1E-999999999", "no more than 15 digits"),
+    ],
+)
+def test_ndc_dosage_must_be_a_quantity_a_claim_can_carry(dosage: str, error: str) -> None:
+    """The dosage is above zero and short enough to write out."""
+    with pytest.raises(ValidationError, match=error):
+        UpdateClaimLineItem(claim_line_item_id="something-right", ndc_dosage=Decimal(dosage))
+
+
+@pytest.mark.parametrize("measure", ["mL", "", "milliliter"])
+def test_ndc_measure_must_be_a_claim_unit(measure: Any) -> None:
+    """A string is accepted only when it is one of the enum's values."""
+    with pytest.raises(ValidationError, match="'ML', 'UN', 'GR', 'F2' or 'ME'"):
+        UpdateClaimLineItem(claim_line_item_id="something-right", ndc_measure=measure)

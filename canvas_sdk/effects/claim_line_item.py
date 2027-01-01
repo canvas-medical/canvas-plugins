@@ -1,10 +1,12 @@
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from pydantic import Field
 from pydantic_core import InitErrorDetails
 
 from canvas_sdk.effects.base import EffectType, _BaseEffect
-from canvas_sdk.v1.data import ClaimLineItem
+from canvas_sdk.v1.data import ClaimLineItem, NDCMeasure
 
 
 class UpdateClaimLineItem(_BaseEffect):
@@ -18,6 +20,9 @@ class UpdateClaimLineItem(_BaseEffect):
     claim_line_item_id: str | UUID
     linked_diagnosis_codes: list[str | UUID] | None = None
     charge: float | None = None
+    ndc_code: str | None = None
+    ndc_dosage: Decimal | None = Field(default=None, gt=0, max_digits=15)
+    ndc_measure: NDCMeasure | None = Field(default=None, strict=False)
 
     @property
     def values(self) -> dict[str, Any]:
@@ -27,6 +32,12 @@ class UpdateClaimLineItem(_BaseEffect):
             v["charge"] = str(self.charge)
         if self.linked_diagnosis_codes is not None:
             v["linked_diagnosis_codes"] = [str(a) for a in self.linked_diagnosis_codes]
+        if self.ndc_code is not None:
+            v["ndc_code"] = self.ndc_code
+        if self.ndc_dosage is not None:
+            v["ndc_dosage"] = format(self.ndc_dosage, "f")
+        if self.ndc_measure is not None:
+            v["ndc_measure"] = self.ndc_measure.value
         return v
 
     @property

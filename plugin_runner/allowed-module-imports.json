@@ -1567,6 +1567,7 @@
     "MessageAttachment",
     "MessageTransmission",
     "ModelExtension",
+    "NDCMeasure",
     "NamespaceWriteDenied",
     "NewLineItemAdjustment",
     "NewLineItemPayment",
@@ -2445,6 +2446,7 @@
     "CanvasUser"
   ],
   "canvas_sdk.v1.data.vaccine": [
+    "NDCMeasure",
     "Vaccine",
     "VaccineLot",
     "VaccineManufacturer"
