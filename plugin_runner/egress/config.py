@@ -30,6 +30,9 @@ SDK_SERVICE_ENDPOINTS = {
 # Inside the namespace the HTTP proxy listens here.
 PROXY_PORT = 3128
 
+# The runner's gRPC port on its loopback, which the gRPC socket relays to inside the namespace.
+RUNNER_PORT = 50051
+
 # Set in the confined runner's environment, so it can tell it was started confined.
 CONFINED_VARIABLE = "PLUGIN_RUNNER_EGRESS_CONFINED"
 
@@ -54,6 +57,7 @@ class EgressConfig:
 
     allowlist: tuple[str, ...]
     forwards: tuple[Forward, ...]
+    grpc_socket: str
 
     @staticmethod
     def proxy_directory(state: Path) -> Path:
@@ -81,6 +85,7 @@ class EgressConfig:
         return cls(
             allowlist=tuple(data["allowlist"]),
             forwards=tuple(Forward(**forward) for forward in data["forwards"]),
+            grpc_socket=data["grpc_socket"],
         )
 
 
@@ -111,6 +116,7 @@ def load() -> EgressConfig | None:
     return EgressConfig(
         allowlist=tuple(sorted(set(allowlist) | set(runner_hosts()))),
         forwards=forwards,
+        grpc_socket=settings.PLUGIN_RUNNER_GRPC_SOCKET,
     )
 
 
