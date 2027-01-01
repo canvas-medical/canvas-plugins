@@ -18,7 +18,7 @@ jobs:
       matrix:
         version: [3.11, 3.12, 3.13, 3.14, 3.15 ]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/install-python-and-uv
         with:
           PYTHON_VERSION: ${{ matrix.version }}
@@ -115,7 +115,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # diff-cover diffs against the merge base, so it needs history, but
           # not file contents of old commits.
@@ -270,7 +270,7 @@ jobs:
   validate-example-plugins:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/install-python-and-uv
         with:
           PYTHON_VERSION: "3.13"
@@ -307,7 +307,7 @@ jobs:
     outputs:
       plugins: ${{ steps.get-plugins.outputs.plugins }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Discover plugins with pyproject.toml
         id: get-plugins
@@ -329,7 +329,7 @@ jobs:
         plugin: ${{ fromJson(needs.discover-plugins.outputs.plugins) }}
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/install-python-and-uv
         with:
           PYTHON_VERSION: "3.13"
@@ -370,7 +370,7 @@ jobs:
   test-adk-loadtest:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/install-python-and-uv
         with:
           PYTHON_VERSION: "3.13"
