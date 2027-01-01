@@ -1,9 +1,23 @@
+from canvas_sdk.agents.progress import PROGRESS_LEVELS
+from canvas_sdk.agents.run_record import DEFAULT_RUN_SECONDS, MAX_RUN_SECONDS
+
+# A folder of the Canvas video library: lowercase words joined by single hyphens. It ends
+# with a lookahead rather than `$`, which in Python also matches before a final newline.
+LIBRARY_SLUG = r"^[a-z0-9]+(?:-[a-z0-9]+)*(?![\s\S])"
+
+# Keys a bundle may not carry: it is made of other plugins and has no code of its own.
+BUNDLE_FORBIDDEN_KEYS = ("components", "custom_data", "variables", "secrets")
+
 manifest_schema = {
     "type": "object",
     "properties": {
         "sdk_version": {"type": "string"},
         "plugin_version": {"type": "string"},
         "name": {"type": "string"},
+        "publisher": {
+            "type": "string",
+            "description": "Slug of the Canvas Platform organization that publishes the plugin",
+        },
         "description": {"type": "string"},
         "variables": {
             "description": "Plugin variables. Each entry has a name, an optional sensitive flag (default false), and an optional default value. Sensitive variables are write-only.",
@@ -39,6 +53,7 @@ manifest_schema = {
                 "views": {"$ref": "#/$defs/component"},
                 "applications": {"$ref": "#/$defs/applications"},
                 "questionnaires": {"$ref": "#/$defs/questionnaires"},
+                "agents": {"$ref": "#/$defs/agent"},
             },
             "additionalProperties": False,
             "minProperties": 1,
@@ -68,20 +83,81 @@ manifest_schema = {
         "readme": {"type": ["boolean", "string"]},
         "custom_data": {"$ref": "#/$defs/custom_data"},
         "catalog": {"$ref": "#/$defs/catalog"},
+        "studio": {"$ref": "#/$defs/studio"},
+        "parent": {"$ref": "#/$defs/parent"},
+        "bundle": {
+            "description": (
+                "A bundle carries no code of its own: it names the plugins it is made of in "
+                "'dependencies', and Canvas Platform deploys them together under the bundle's "
+                "catalog listing."
+            ),
+            "type": "boolean",
+            "default": False,
+        },
+        "dependencies": {"$ref": "#/$defs/dependencies"},
     },
     "required": [
         "sdk_version",
         "plugin_version",
         "name",
         "description",
-        "components",
         "tags",
         "license",
         "readme",
     ],
     "additionalProperties": False,
-    "allOf": [{"not": {"required": ["url_permissions", "origins"]}}],
+    "allOf": [
+        {"not": {"required": ["url_permissions", "origins"]}},
+        {
+            "if": {"properties": {"bundle": {"const": True}}, "required": ["bundle"]},
+            "then": {
+                "required": ["dependencies"],
+                "properties": {
+                    "dependencies": {"minItems": 1},
+                    **dict.fromkeys(BUNDLE_FORBIDDEN_KEYS, False),
+                },
+            },
+            "else": {"required": ["components"]},
+        },
+    ],
     "$defs": {
+        "dependencies": {
+            "description": (
+                "Plugins that must be installed alongside this one, each named by its 'name', "
+                "the slug of the Canvas Platform organization that publishes it as 'publisher', "
+                "and a 'version': one exact version, such as '1.16.0', or a compatible release, "
+                "such as '~=1.16' (1.16 or later, below 2.0). Each must already be on Canvas "
+                "Platform, which resolves and installs them."
+            ),
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "maxLength": 256},
+                    "publisher": {"type": "string", "minLength": 1},
+                    "version": {"type": "string", "minLength": 1},
+                },
+                "required": ["name", "publisher", "version"],
+                "additionalProperties": False,
+            },
+        },
+        "parent": {
+            "description": (
+                "The plugin this one was copied from when it was customized: its 'name', the "
+                "slug of the Canvas Platform organization that publishes it as 'publisher', and "
+                "the 'version' copied. A parent that is itself a copy carries its own 'parent', "
+                "so the whole lineage reads from one manifest."
+            ),
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "minLength": 1},
+                "publisher": {"type": "string", "minLength": 1},
+                "version": {"type": "string", "minLength": 1},
+                "parent": {"$ref": "#/$defs/parent"},
+            },
+            "required": ["name", "publisher", "version"],
+            "additionalProperties": False,
+        },
         "origins": {
             "type": "object",
             "properties": {
@@ -128,6 +204,56 @@ manifest_schema = {
                             "event": {"type": "string"},
                             "read": {"type": "array", "items": {"type": "string"}},
                             "write": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["class", "description"],
+                "additionalProperties": False,
+            },
+        },
+        "agent": {
+            # Same shape as `component` plus an optional `tools` block:
+            # `allowed` lists tool names and `@category` groups, and `denied`
+            # subtracts from them. The plugin runner's `RunAgent` RPC resolves
+            # both against the agent's registry (`ToolRegistry.resolve_allowed`)
+            # and swaps in a scoped registry before any lifecycle hook runs.
+            # An entry without `tools.allowed` grants no tools, and
+            # the agent may return only effect types its granted tools declare.
+            # `run_seconds` asks for more than the default time per run, up to
+            # MAX_RUN_SECONDS; a run above the default is extended, and the plugin
+            # runner admits only a few of those at once. `progress` is the most of
+            # a run's progress the person waiting on it sees: "status" (heartbeats,
+            # the default), "activity" (adds a label per tool call), or "reply" (adds
+            # the reply text as it is written).
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "class": {"type": "string"},
+                    "description": {"type": "string"},
+                    "meta": {"type": "object"},
+                    "run_seconds": {
+                        "type": "integer",
+                        "minimum": DEFAULT_RUN_SECONDS,
+                        "maximum": MAX_RUN_SECONDS,
+                    },
+                    "progress": {"type": "string", "enum": list(PROGRESS_LEVELS)},
+                    "tools": {
+                        "type": "object",
+                        "properties": {
+                            "allowed": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                            "denied": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
+                            "approve": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                            },
                         },
                         "additionalProperties": False,
                     },
@@ -245,6 +371,11 @@ manifest_schema = {
                     "enum": ["agent", "plugin"],
                     "default": "plugin",
                 },
+                "maintainer": {
+                    "description": "Who maintains the plugin: 'publisher', its publisher, or 'installer', each organization that installs it.",
+                    "enum": ["publisher", "installer"],
+                    "default": "publisher",
+                },
                 "category": {
                     "enum": [
                         "Billing & RCM",
@@ -315,6 +446,19 @@ manifest_schema = {
                     "required": ["does", "does_not", "runs_when", "models"],
                     "additionalProperties": False,
                 },
+                "token_based_pricing": {
+                    "description": (
+                        "Whether an agent's tokens bill to the organization at token_markup_bps "
+                        "over list price. False means the pricing units include them."
+                    ),
+                    "type": "boolean",
+                },
+                "token_markup_bps": {
+                    "description": "What a token-priced agent's tokens bill at over list price, in basis points (1500 is 15%).",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000,
+                },
                 "pricing": {
                     "description": "What Canvas charges, in the order the catalog lists it. Leave it out for a plugin with no charge.",
                     "type": "array",
@@ -353,6 +497,21 @@ manifest_schema = {
                     "type": "string",
                     "pattern": r"^(?!/)(?!.*\.\.)[^\\]+\.(?:png|jpe?g|webp)$",
                 },
+                "video": {
+                    "description": "The video the plugin's page plays in its screenshot row, first, named by its slug in the Canvas video library, which also holds its poster.",
+                    "type": "object",
+                    "properties": {
+                        "library": {
+                            "description": "The video's slug in the Canvas video library, such as chart-chat: lowercase letters and digits joined by single hyphens.",
+                            "type": "string",
+                            "pattern": LIBRARY_SLUG,
+                            "maxLength": 64,
+                        },
+                        "caption": {"type": "string", "maxLength": 40},
+                    },
+                    "required": ["library"],
+                    "additionalProperties": False,
+                },
                 "setup_guide": {
                     "description": "Path inside the package folder to a markdown file describing setup for the person deciding whether to install the plugin. 'setup_instructions' is the Studio agent's file; this is the reader's.",
                     "$ref": "#/$defs/catalog_path",
@@ -377,28 +536,92 @@ manifest_schema = {
                     "if": {"properties": {"kind": {"const": "agent"}}, "required": ["kind"]},
                     "then": {"required": ["agent"]},
                     "else": {"not": {"required": ["agent"]}},
-                }
+                },
+                {
+                    "description": "An agent says how its tokens bill; a deterministic plugin calls no model.",
+                    "if": {"properties": {"kind": {"const": "agent"}}, "required": ["kind"]},
+                    "then": {"required": ["token_based_pricing"]},
+                    "else": {
+                        "not": {
+                            "anyOf": [
+                                {"required": ["token_based_pricing"]},
+                                {"required": ["token_markup_bps"]},
+                            ]
+                        }
+                    },
+                },
+                {
+                    "description": "Token pricing needs a markup; tokens included need a priced unit to be included in.",
+                    "if": {
+                        "properties": {"token_based_pricing": {"const": True}},
+                        "required": ["token_based_pricing"],
+                    },
+                    "then": {"required": ["token_markup_bps"]},
+                    "else": {
+                        "not": {"required": ["token_markup_bps"]},
+                        "if": {"required": ["token_based_pricing"]},
+                        "then": {"required": ["pricing"]},
+                    },
+                },
+            ],
+        },
+        "studio": {
+            "type": "object",
+            "description": (
+                "Which Studio project types this plugin may have and which one it has now. "
+                "Canvas Platform checks the same rules when the plugin is pushed."
+            ),
+            "additionalProperties": False,
+            "required": ["eligible", "current"],
+            "properties": {
+                "eligible": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["configure_and_install", "build"],
+                    "properties": {
+                        "configure_and_install": {"type": "boolean"},
+                        "build": {"type": "boolean"},
+                    },
+                },
+                "current": {"enum": ["configure_and_install", "build"]},
+            },
+            "allOf": [
+                {
+                    "description": "current 'build' names a type eligible sets true.",
+                    "if": {"properties": {"current": {"const": "build"}}},
+                    "then": {
+                        "properties": {"eligible": {"properties": {"build": {"const": True}}}}
+                    },
+                },
+                {
+                    "description": "current 'configure_and_install' names a type eligible sets true.",
+                    "if": {"properties": {"current": {"const": "configure_and_install"}}},
+                    "then": {
+                        "properties": {
+                            "eligible": {"properties": {"configure_and_install": {"const": True}}}
+                        }
+                    },
+                },
             ],
         },
         "catalog_pricing_component": {
             "description": (
                 "One unit Canvas charges for, in the singular, and its price as a string of US "
-                "dollars with at most four decimal places. The 'token' unit has no price, "
-                "since the inference gateway prices tokens by model. A unit appears once, "
-                "matched without regard to case, which Platform checks at push."
+                "dollars with at most four decimal places. Tokens are not a unit: an agent's "
+                "token_based_pricing says how they bill. A unit appears once, matched without "
+                "regard to case, which Platform checks at push."
             ),
             "type": "object",
             "properties": {
-                "unit": {"$ref": "#/$defs/catalog_text", "maxLength": 40},
+                "unit": {
+                    "$ref": "#/$defs/catalog_text",
+                    "maxLength": 40,
+                    "not": {"pattern": r"^\s*[Tt][Oo][Kk][Ee][Nn][Ss]?\s*$"},
+                },
                 "price_per_unit": {"type": "string", "pattern": r"^\d{1,8}(\.\d{1,4})?$"},
             },
-            "required": ["unit"],
+            "required": ["unit", "price_per_unit"],
             "additionalProperties": False,
-            "if": {
-                "properties": {"unit": {"pattern": r"^\s*[Tt][Oo][Kk][Ee][Nn]\s*$"}},
-            },
-            "then": {"not": {"required": ["price_per_unit"]}},
-            "else": {"required": ["price_per_unit"]},
         },
         "catalog_text": {
             "description": "Text with at least one character that is not whitespace.",

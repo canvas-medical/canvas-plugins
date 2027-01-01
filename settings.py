@@ -78,16 +78,91 @@ else:
     # Default to sqlite3 for local development if no DATABASE_URL is set
     CANVAS_SDK_DB_BACKEND = "sqlite3" if IS_SCRIPT else "postgres"
 
-PLUGIN_RUNNER_MAX_WORKERS = int(os.getenv("PLUGIN_RUNNER_MAX_WORKERS", 5))
+PLUGIN_RUNNER_MAX_WORKERS = int(os.getenv("PLUGIN_RUNNER_MAX_WORKERS", "5"))
+
+
+def agent_run_limit(requested: str | None) -> int:
+    """How many agent runs the plugin runner holds at once; at least 1, defaulting to 4.
+
+    Agent runs hold a thread for their whole LLM loop, so they get their own threads on
+    top of PLUGIN_RUNNER_MAX_WORKERS, which stay free for events.
+    """
+    return max(1, int(requested)) if requested else 4
+
+
+PLUGIN_RUNNER_MAX_AGENT_RUNS = agent_run_limit(os.getenv("PLUGIN_RUNNER_MAX_AGENT_RUNS"))
+
+
+def extended_agent_run_limit(requested: str | None, agent_runs: int) -> int:
+    """How many of the agent runs may be extended ones; defaults to 1.
+
+    An extended run (its manifest sets `run_seconds` above the default) holds its thread
+    for longer, so at least one agent run is always left for the others whenever there
+    is more than one.
+    """
+    limit = max(1, int(requested)) if requested else 1
+    return min(limit, max(1, agent_runs - 1))
+
+
+PLUGIN_RUNNER_MAX_EXTENDED_AGENT_RUNS = extended_agent_run_limit(
+    os.getenv("PLUGIN_RUNNER_MAX_EXTENDED_AGENT_RUNS"), PLUGIN_RUNNER_MAX_AGENT_RUNS
+)
+
+# Seconds the plugin runner keeps answering calls after SIGTERM before it stops. The processes
+# that call it are stopped by the same signal and drain their in-flight work, which fires plugin
+# events; the default fits inside a 10 second container stop timeout.
+PLUGIN_RUNNER_SHUTDOWN_DRAIN_SECONDS = float(os.getenv("PLUGIN_RUNNER_SHUTDOWN_DRAIN_SECONDS", "8"))
 CONN_HEALTH_CHECKS_ENABLED = env_to_bool("CONN_HEALTH_CHECKS_ENABLED", True)
 
-# By default, allow a pool size that gives each worker 2 active connections
-# and allow overriding via environment variable if necessary
-PLUGIN_RUNNER_DATABASE_POOL_MAX = int(
-    os.getenv(
-        "PLUGIN_RUNNER_DATABASE_POOL_MAX",
-        PLUGIN_RUNNER_MAX_WORKERS * 2,
-    )
+# How many sub-agents one run_subagents call runs at once, each on its own thread with its
+# own database connection; canvas_sdk.agents.subagent.MAX_PARALLEL, which importing here
+# would load the SDK's models before settings finish.
+SUBAGENT_MAX_PARALLEL = 8
+
+
+# How many runs still going after their call ended may have their slots freed for other
+# runs; the plugin runner keeps a run's slots past this, so blocked code cannot pile up.
+PLUGIN_RUNNER_MAX_ORPHANED_AGENT_RUNS = PLUGIN_RUNNER_MAX_AGENT_RUNS
+
+
+def database_pool_max(
+    requested: str | None, *, workers: int, agent_runs: int, orphaned_runs: int
+) -> int:
+    """The database pool's size, or ``requested`` when set.
+
+    Each worker and agent run gets 2 active connections, and each agent run one more for
+    every sub-agent it can run at once, so a run fanning out to sub-agents never leaves
+    event handling waiting on the pool. A run whose call ended keeps its connections while
+    its slot goes to a new run, so those runs are counted on top.
+    """
+    if requested:
+        return int(requested)
+    runs = agent_runs + orphaned_runs
+    return (workers + runs) * 2 + runs * SUBAGENT_MAX_PARALLEL
+
+
+PLUGIN_RUNNER_DATABASE_POOL_MAX = database_pool_max(
+    os.getenv("PLUGIN_RUNNER_DATABASE_POOL_MAX"),
+    workers=PLUGIN_RUNNER_MAX_WORKERS,
+    agent_runs=PLUGIN_RUNNER_MAX_AGENT_RUNS,
+    orphaned_runs=PLUGIN_RUNNER_MAX_ORPHANED_AGENT_RUNS,
+)
+
+
+def database_pool_max_idle(requested: str | None) -> int:
+    """Seconds between the pool's checks to close an idle connection; at least 1, defaulting to 10.
+
+    Each check closes at most one connection above min_size, and only when the pool never ran
+    out during the interval, so this sets how fast the pool drains back after a burst. Left
+    unset, psycopg_pool waits 600 seconds and the pool holds its peak for hours, each
+    connection a database backend using memory. 0 would reschedule the check with no delay
+    and spin a thread.
+    """
+    return max(1, int(requested)) if requested else 10
+
+
+PLUGIN_RUNNER_DATABASE_POOL_MAX_IDLE = database_pool_max_idle(
+    os.getenv("PLUGIN_RUNNER_DATABASE_POOL_MAX_IDLE")
 )
 
 if CANVAS_SDK_DB_BACKEND == "postgres":
@@ -98,6 +173,7 @@ if CANVAS_SDK_DB_BACKEND == "postgres":
             "pool": {
                 "min_size": 2,
                 "max_size": PLUGIN_RUNNER_DATABASE_POOL_MAX,
+                "max_idle": PLUGIN_RUNNER_DATABASE_POOL_MAX_IDLE,
             }
         },
     }
@@ -154,7 +230,13 @@ AWS_REGION = os.getenv("AWS_REGION", "us-west-2")
 MEDIA_S3_BUCKET_NAME = os.getenv("MEDIA_S3_BUCKET_NAME", "canvas-client-media")
 
 # ONTOLOGIES_SIGNING_KEY = os.getenv("ONTOLOGIES_SIGNING_KEY", "")
-PLUGIN_RUNNER_SIGNING_KEY = os.getenv("PLUGIN_RUNNER_SIGNING_KEY", "")
+# Every deployed instance sets this; the fallback is so local development and
+# tests need no configuration. `plugin_runner.main` refuses to serve without a
+# key, so an empty value never reaches a token.
+PLUGIN_RUNNER_SIGNING_KEY = os.getenv(
+    "PLUGIN_RUNNER_SIGNING_KEY",
+    "" if IS_PRODUCTION else "insecure-signing-key-not-for-production",
+)
 # SCIENCE_SIGNING_KEY = os.getenv("SCIENCE_SIGNING_KEY", "")
 
 PLUGIN_DIRECTORY = os.getenv(
@@ -170,6 +252,12 @@ PLUGIN_DIRECTORY = os.getenv(
 # Container-local file the runner stamps with its event registry version; home-app
 # reads it to decide which events it can skip. Unset disables the stamp.
 PLUGIN_RUNNER_EVENT_REGISTRY_PATH = os.getenv("PLUGIN_RUNNER_EVENT_REGISTRY_PATH")
+# Unix socket the runner also serves gRPC on, for callers outside its network namespace.
+PLUGIN_RUNNER_GRPC_SOCKET = os.getenv("PLUGIN_RUNNER_GRPC_SOCKET")
+# Hosts the runner may reach over HTTP, comma- or space-separated (`example.com`,
+# `*.example.com`). Set, it confines the runner's network to these plus its own
+# services (see `plugin_runner.egress`); unset, the runner's network is not confined.
+PLUGIN_RUNNER_EGRESS_ALLOWLIST = os.getenv("PLUGIN_RUNNER_EGRESS_ALLOWLIST", "")
 PLUGINS_PUBSUB_CHANNEL = os.getenv("PLUGINS_PUBSUB_CHANNEL", default="plugins")
 CHANNEL_NAME = f"{CUSTOMER_IDENTIFIER}:{PLUGINS_PUBSUB_CHANNEL}"
 MANIFEST_FILE_NAME = "CANVAS_MANIFEST.json"

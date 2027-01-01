@@ -14,7 +14,13 @@ from typing import Any
 
 @dataclasses.dataclass(frozen=True)
 class EligibilityPlan:
-    """A single plan returned in a Surescripts eligibility response."""
+    """A single plan returned in a Surescripts eligibility response.
+
+    `payer_id` is the PBM's Surescripts participant ID. `formulary_files` maps each
+    NCPDP Formulary & Benefit v60 file type code (`FS` formulary status, `PA` prior
+    authorization, `QL` quantity limits, `AG` alternative product groups, ...) to the
+    ID of that PBM's file for this plan.
+    """
 
     pbm_name: str
     payer_id: str
@@ -27,6 +33,9 @@ class EligibilityPlan:
     rejected: bool
     reject_reason: str | None
     service_types: list[str]
+    copay_id: str | None = None
+    alternatives_id: str | None = None
+    formulary_files: dict[str, str] = dataclasses.field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "EligibilityPlan":
@@ -43,6 +52,9 @@ class EligibilityPlan:
             rejected=bool(data.get("rejected", False)),
             reject_reason=data.get("reject_reason"),
             service_types=list(data.get("service_types") or []),
+            copay_id=data.get("copay_id"),
+            alternatives_id=data.get("alternatives_id"),
+            formulary_files=dict(data.get("formulary_files") or {}),
         )
 
 

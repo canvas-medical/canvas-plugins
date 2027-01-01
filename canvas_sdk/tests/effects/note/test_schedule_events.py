@@ -6,10 +6,12 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
+from django.utils import timezone
 from pydantic_core import ValidationError
 
 from canvas_generated.messages.effects_pb2 import EffectType
 from canvas_sdk.effects.note.appointment import ScheduleEvent
+from canvas_sdk.test_utils.factories import AppointmentFactory, NoteTypeFactory
 from canvas_sdk.v1.data.note import NoteTypeCategories
 
 
@@ -465,3 +467,24 @@ def test_schedule_event_reschedule_with_multiple_fields(
     assert "start_time" in payload["data"]
     assert payload["data"]["duration_minutes"] == 90
     assert payload["data"]["description"] == "Rescheduled Meeting"
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.usefixtures("note_type_versions_share_an_id")
+def test_schedule_event_reads_the_current_version_of_the_note_type() -> None:
+    """The schedule event note type is read from the type's current version."""
+    appointment = AppointmentFactory.create()
+    type_id = uuid4()
+    NoteTypeFactory.create(
+        id=type_id,
+        unique_identifier=type_id,
+        category=NoteTypeCategories.ENCOUNTER,
+        deprecated_at=timezone.now(),
+    )
+    NoteTypeFactory.create(
+        id=type_id, unique_identifier=type_id, category=NoteTypeCategories.SCHEDULE_EVENT
+    )
+
+    effect = ScheduleEvent(instance_id=str(appointment.id), note_type_id=str(type_id)).update()
+
+    assert effect.type == EffectType.UPDATE_SCHEDULE_EVENT

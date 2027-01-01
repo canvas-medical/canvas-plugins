@@ -14,21 +14,24 @@ from pprint import pprint
 from typing import Any, cast
 from urllib.parse import urljoin
 
-import pathspec
+import click
 import requests
 import typer
 from cookiecutter.exceptions import OutputDirExistsException
 from cookiecutter.main import cookiecutter
 
 from canvas_cli.apps.auth.utils import get_default_host, get_or_request_api_token
+from canvas_cli.apps.platform.client import PlatformClient, PlatformError
+from canvas_cli.apps.platform.routing import managed_instance
+from canvas_cli.apps.plugin import plugin_lint
 from canvas_cli.apps.plugin.plugin_lint import lint_plugin
 from canvas_cli.utils.context import context
 from canvas_cli.utils.platform_notice import print_install_deprecation
 from canvas_cli.utils.validators import validate_manifest_file
+from canvas_sdk.agents import ToolRegistry
+from canvas_sdk.agents.grant import grant_problems
 from plugin_runner.plugin_runner import sandbox_plugin_handlers
 from plugin_runner.sandbox import collect_missing_attribute_reads
-
-CANVAS_IGNORE_FILENAME = ".canvasignore"
 
 ONE_MEGABYTE = 1024 * 1024
 
@@ -90,38 +93,12 @@ def _build_package(package: Path) -> Path:
     if not package.exists() or not package.is_dir():
         raise typer.BadParameter(f"Couldn't build {package}, not a dir")
 
-    default_ignore = ["__pycache__", "*.pyc", "*.pyo", "node_modules"]
-
-    ignore_file = Path.cwd() / CANVAS_IGNORE_FILENAME
-    if ignore_file.exists():
-        ignore_lines = default_ignore + ignore_file.read_text().splitlines()
-    else:
-        ignore_lines = default_ignore
-
-    ignore_patterns = pathspec.PathSpec.from_lines(
-        pathspec.patterns.GitWildMatchPattern, ignore_lines
-    )
-
     with tempfile.NamedTemporaryFile(suffix=".tar.gz", delete=False) as tar_file:
         with tarfile.open(tar_file.name, "w:gz") as tar:
             file_count = 0
             file_size_total = 0
 
-            for path in package.rglob("*"):
-                relative = path.relative_to(package)
-
-                # Skip hidden files and directories (starting with '.')
-                if any(part.startswith(".") for part in relative.parts):
-                    continue
-
-                # Skip symlinks
-                if path.is_symlink():
-                    continue
-
-                # Skip files and directories matching the ignore patterns
-                if ignore_patterns.match_file(relative):
-                    continue
-
+            for path, relative in plugin_lint.shipped_files(package):
                 file_count += 1
 
                 stat = path.stat()
@@ -264,8 +241,8 @@ def parse_secrets(secrets: builtins.list[str]) -> builtins.list[str]:
 def scaffold(plugin_type: str, prefix: str = "") -> Path:
     """Create a new plugin from the template for ``plugin_type`` and return its directory.
 
-    A ``prefix`` names the package ``<prefix>__<package>``, the publisher-prefixed
-    name Canvas Platform requires.
+    A ``prefix`` names the package ``<prefix>__<package>``, the prefix `canvas init`
+    recommends.
     """
     template = get_base_plugin_template_path(plugin_type)
     extra_context = {"__plugin_prefix": prefix} if prefix else None
@@ -276,6 +253,12 @@ def scaffold(plugin_type: str, prefix: str = "") -> Path:
 
     print(f"Project created in {project_dir}")
     return Path(project_dir)
+
+
+def _is_bundle(plugin_name: Path) -> bool:
+    """Whether the plugin's manifest declares it a bundle of other plugins."""
+    manifest = plugin_name / "CANVAS_MANIFEST.json"
+    return manifest.is_file() and bool(json.loads(manifest.read_text()).get("bundle"))
 
 
 def install(
@@ -302,10 +285,10 @@ def install(
     ),
 ) -> None:
     """Install a plugin into a Canvas instance."""
-    print_install_deprecation()
-
     if not host:
         raise typer.BadParameter("Please specify a host or add one to the configuration file")
+
+    print_install_deprecation(host)
 
     token = get_or_request_api_token(host)
 
@@ -314,6 +297,11 @@ def install(
 
     if plugin_name.is_dir():
         validate_manifest(plugin_name)
+        if _is_bundle(plugin_name):
+            raise typer.BadParameter(
+                f"Plugin '{plugin_name}' is a bundle, which only Canvas Platform can deploy: "
+                "use `canvas deploy`."
+            )
         _lint_plugin_static(plugin_name)
         _validate_plugin_loads(plugin_name)
         built_package_path = _build_package(plugin_name)
@@ -476,6 +464,44 @@ def disable(
         raise typer.Exit(1)
 
 
+def _list_from_platform(client: PlatformClient, slug: str, host: str) -> None:
+    """Print the plugins Canvas Platform's inventory holds for the managed instance ``slug``.
+
+    A refusal from Platform is shown and never retried on credentials.ini. A 404 with no
+    ``code`` means this Platform does not serve the route.
+    """
+    try:
+        inventory = client.installed_plugins(slug)
+    except PlatformError as error:
+        if error.status == requests.codes.not_found and not error.code:
+            raise click.ClickException(
+                "Canvas Platform does not list plugins yet. To list them from the instance, "
+                "sign out with `canvas logout` (or unset CANVAS_PLATFORM_TOKEN) and use "
+                "credentials.ini."
+            ) from error
+        raise
+    collected_at = inventory.get("collected_at")
+    if collected_at is None:
+        # Platform has never read the instance, so an empty list says nothing about it.
+        raise click.ClickException(
+            f"Canvas Platform has not read the plugins on {slug} yet. To list them from the "
+            "instance, sign out with `canvas logout` (or unset CANVAS_PLATFORM_TOKEN) and use "
+            "credentials.ini."
+        )
+    print(
+        f"As of {collected_at} (Canvas Platform inventory)",
+        file=sys.stderr,
+        flush=True,
+    )
+    plugins = inventory.get("plugins", [])
+    if not plugins:
+        print(f"No plugins are currently installed on {host}")
+    for plugin in plugins:
+        print(
+            f"{plugin['name']}@{plugin['version']}\t{'enabled' if plugin['enabled'] else 'disabled'}"
+        )
+
+
 def list(
     host: str | None = typer.Option(
         callback=get_default_host,
@@ -486,6 +512,10 @@ def list(
     """List all plugins from a Canvas instance."""
     if not host:
         raise typer.BadParameter("Please specify a host or add one to the configuration file")
+
+    if (managed := managed_instance(host, "list")) is not None:
+        _list_from_platform(managed.client, managed.slug, host)
+        return
 
     token = get_or_request_api_token(host)
     headers = {"Authorization": f"Bearer {token}"}
@@ -762,7 +792,7 @@ def validate_manifest(
 
 
 def _validate_plugin_loads(plugin_name: Path) -> None:
-    """Sandbox-load every handler declared in the manifest and report failures.
+    """Sandbox-load every handler and agent declared in the manifest and report failures.
 
     Surfaces sandbox violations (disallowed imports, restricted syntax, import
     errors) at validation time instead of at runtime on the instance. Uses the
@@ -775,10 +805,12 @@ def _validate_plugin_loads(plugin_name: Path) -> None:
     plugin_path = plugin_name.resolve()
     manifest_json = json.loads((plugin_path / "CANVAS_MANIFEST.json").read_text())
     components = manifest_json.get("components", {})
+    # The same component lists the runner's import_plugin loads.
     handlers = (
         components.get("protocols", [])
         + components.get("applications", [])
         + components.get("handlers", [])
+        + components.get("agents", [])
     )
 
     if not handlers:
@@ -792,18 +824,29 @@ def _validate_plugin_loads(plugin_name: Path) -> None:
     if parent_dir not in sys.path:
         sys.path.insert(0, parent_dir)
 
-    print(f"Loading {len(handlers)} handler(s) in the sandbox:")
+    print(f"Loading {len(handlers)} handler(s) and agent(s) in the sandbox:")
 
     with collect_missing_attribute_reads() as missing:
         results = sandbox_plugin_handlers(plugin_path.name, plugin_path, handlers)
 
-    failures = [r for r in results if r.error is not None]
-
+    agent_entries = [id(entry) for entry in components.get("agents", [])]
+    failures = []
     for r in results:
         label = r.handler.get("class", "<unknown>")
+        problems = []
+        if r.error is None and id(r.handler) in agent_entries and r.scope and r.handler_class:
+            # The run fails on a grant the runner cannot apply; say so before deploy.
+            registry = getattr(r.scope[r.handler_class], "tools", None) or ToolRegistry()
+            problems = grant_problems(registry, r.handler.get("tools") or {})
         if r.error is not None:
+            failures.append(r)
             print(f"  ✗ {label}")
             print(f"      {type(r.error).__name__}: {r.error}")
+        elif problems:
+            failures.append(r)
+            print(f"  ✗ {label}")
+            for problem in problems:
+                print(f"      {problem}")
         else:
             print(f"  ✓ {label}")
 
@@ -816,16 +859,18 @@ def _validate_plugin_loads(plugin_name: Path) -> None:
             print(f"  - {name}")
 
     if failures:
-        print(f"\n{len(failures)} of {len(results)} handler(s) failed to load in the sandbox.")
+        print(f"\n{len(failures)} of {len(results)} component(s) failed to load in the sandbox.")
         raise typer.Exit(1)
 
-    print(f"All {len(results)} handler(s) load cleanly in the sandbox.")
+    print(f"All {len(results)} component(s) load cleanly in the sandbox.")
 
 
-def _lint_plugin_static(plugin_name: Path) -> None:
-    """Static pre-load lint: RestrictedPython constructs that fail at runtime and
-    Custom Data setup mistakes the sandbox load can't surface. Prints warnings and
-    raises ``typer.Exit(1)`` on any error-severity finding.
+def _lint_plugin_static(
+    plugin_name: Path, files: Iterable[tuple[Path, Path]] | None = None
+) -> None:
+    """Static pre-load lint (:func:`lint_plugin`): sandbox constructs, request handling,
+    API routes that admit every caller, shipped credentials and Custom Data setup. Prints
+    warnings and raises ``typer.Exit(1)`` on any error-severity finding.
     """
     manifest_path = plugin_name / "CANVAS_MANIFEST.json"
     try:
@@ -833,7 +878,7 @@ def _lint_plugin_static(plugin_name: Path) -> None:
     except (OSError, json.JSONDecodeError):
         manifest = {}
 
-    findings = lint_plugin(plugin_name, manifest)
+    findings = lint_plugin(plugin_name, manifest, files)
     if not findings:
         return
 
@@ -844,7 +889,7 @@ def _lint_plugin_static(plugin_name: Path) -> None:
         print(f"  ⚠ {w.location}  [{w.code}]  {w.message}")
 
     if errors:
-        print("\nThese issues will fail on the instance (sandbox / Custom Data):")
+        print("\nThese issues must be fixed before the plugin can be installed:")
         for e in errors:
             print(f"  ✗ {e.location}  [{e.code}]  {e.message}")
         raise typer.Exit(code=1)
@@ -853,10 +898,43 @@ def _lint_plugin_static(plugin_name: Path) -> None:
 def validate(
     plugin_name: Path = typer.Argument(..., help="Path to plugin to validate"),
 ) -> None:
-    """Validate a plugin's manifest and that all its handlers load in the sandbox."""
+    """Validate a plugin's manifest and that all its handlers and agents load in the sandbox."""
     validate_manifest(plugin_name)
     _lint_plugin_static(plugin_name)
     _validate_plugin_loads(plugin_name)
+
+
+def check_unpushed_history(versions: Iterable[tuple[Path, str]]) -> None:
+    """Print the credential findings in file versions that earlier unpushed commits hold, and
+    raise ``typer.Exit(1)`` on an error, since the push sends those commits too.
+    """
+    findings = plugin_lint.credential_findings(versions)
+    if not findings:
+        return
+    print("Earlier commits this deploy pushes hold these, though the current files do not:")
+    for w in (f for f in findings if f.severity == "warning"):
+        print(f"  ⚠ {w.location}  [{w.code}]  {w.message}")
+    errors = [f for f in findings if f.severity == "error"]
+    if errors:
+        print(
+            "\nThese must be removed before the plugin can be deployed. Rewrite the commits "
+            "that add them, which are not pushed yet, and rotate each credential:"
+        )
+        for e in errors:
+            print(f"  ✗ {e.location}  [{e.code}]  {e.message}")
+        raise typer.Exit(code=1)
+
+
+def lint_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) -> None:
+    """The static lint, with the credential rule reading ``pushed``, the files a deploy sends."""
+    _lint_plugin_static(plugin_dir, pushed)
+
+
+def validate_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) -> None:
+    """`validate`, with the credential rule reading ``pushed``, the files a deploy sends."""
+    validate_manifest(plugin_dir)
+    _lint_plugin_static(plugin_dir, pushed)
+    _validate_plugin_loads(plugin_dir)
 
 
 def update(

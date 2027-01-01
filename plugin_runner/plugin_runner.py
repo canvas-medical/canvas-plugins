@@ -1,4 +1,7 @@
 import base64
+import contextvars
+import ctypes
+import gc
 import json
 import os
 import pathlib
@@ -6,21 +9,24 @@ import pkgutil
 import signal
 import sys
 import threading
+import typing
 import warnings
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import dataclass
 from http import HTTPStatus
-from time import sleep
+from time import monotonic, sleep
 from typing import Any, NotRequired, TypedDict, cast
 
 import grpc
 import redis
 import sentry_sdk
 from django.apps import apps as django_apps
+from django.core.exceptions import ImproperlyConfigured
 from django.core.signals import request_finished, request_started
+from django.db import connections
 from redis.backoff import ExponentialBackoff
 from redis.exceptions import ConnectionError, TimeoutError
 from redis.retry import Retry
@@ -28,19 +34,53 @@ from sentry_sdk.integrations.logging import ignore_logger
 
 import settings
 from canvas_generated.messages.effects_pb2 import Effect, EffectType
+from canvas_generated.messages.events_pb2 import AgentRunProgress, AgentRunSummary, AgentToolCall
 from canvas_generated.messages.plugins_pb2 import (
+    EventTypePlugins,
+    GetEventTypePluginsRequest,
+    GetEventTypePluginsResponse,
     GetRegisteredEventTypesRequest,
     GetRegisteredEventTypesResponse,
     ReloadPluginRequest,
     ReloadPluginResponse,
     ReloadPluginsRequest,
     ReloadPluginsResponse,
+    RunAgentRequest,
     UnloadPluginRequest,
     UnloadPluginResponse,
 )
 from canvas_generated.services.plugin_runner_pb2_grpc import (
     PluginRunnerServicer,
     add_PluginRunnerServicer_to_server,
+)
+from canvas_sdk.agents import (
+    AgentPlugin,
+    Capability,
+    LLMGatewayConfigurationError,
+    RunRequester,
+    RunSubject,
+)
+from canvas_sdk.agents.base import MAX_MODEL_CALLS
+from canvas_sdk.agents.gateway import (
+    GATEWAY_KEY_SECRET,
+    GatewayError,
+    agent_secrets,
+    gateway_from_plugin_secrets,
+)
+from canvas_sdk.agents.grant import (
+    TooManyEffects,
+    apply_tool_grant,
+    refuse_too_many_effects,
+    split_granted_effects,
+)
+from canvas_sdk.agents.progress import ProgressEvent, ProgressFeed, agent_progress_level
+from canvas_sdk.agents.run_record import (
+    DEFAULT_RUN_SECONDS,
+    RUN_TOOL_RESULT_CHARS,
+    RunDeadlineExceeded,
+    RunRecorder,
+    agent_run_seconds,
+    current_recorder,
 )
 from canvas_sdk.effects.simple_api import Response
 from canvas_sdk.events import Event, EventRequest, EventResponse, EventType
@@ -55,6 +95,7 @@ from logger import log
 from logger.logger import plugin_context
 from plugin_runner.authentication import token_for_plugin
 from plugin_runner.ddl import generate_plugin_migrations
+from plugin_runner.egress import config as egress_config
 from plugin_runner.event_registry import EventRegistry
 from plugin_runner.exceptions import (
     NamespaceAccessError,
@@ -68,6 +109,7 @@ from plugin_runner.installation import (
     register_plugin_app_config,
     uninstall_plugin,
 )
+from plugin_runner.open_routes import find_open_routes
 from plugin_runner.sandbox import EvaluatedModules, Sandbox, SandboxMode, sandbox_from_module
 from plugin_runner.sandbox_allowlists import (
     AllowlistUnavailable,
@@ -75,6 +117,7 @@ from plugin_runner.sandbox_allowlists import (
     is_always_legacy,
 )
 from plugin_runner.sandbox_compatibility import find_legacy_constructs
+from plugin_runner.sentry import without_frame_locals
 from plugin_runner.usage import permitted_usage, usage_units
 from settings import (
     CHANNEL_NAME,
@@ -85,10 +128,25 @@ from settings import (
     MANIFEST_FILE_NAME,
     PLUGIN_DIRECTORY,
     PLUGIN_RUNNER_EVENT_REGISTRY_PATH,
+    PLUGIN_RUNNER_MAX_AGENT_RUNS,
+    PLUGIN_RUNNER_MAX_EXTENDED_AGENT_RUNS,
+    PLUGIN_RUNNER_MAX_ORPHANED_AGENT_RUNS,
     REDIS_ENDPOINT,
     SECRETS_FILE_NAME,
     SENTRY_DSN,
 )
+
+
+def sentry_release() -> str:
+    """
+    The runner version to report to Sentry: CANVAS_PLUGINS_RUNNER_REF, the ref home-app
+    built the runner from, when the image was built from that ref; else the public pin.
+    """
+    runner_ref = None
+    if os.getenv("CANVAS_PLUGINS_RUNNER_SOURCE") == "private":
+        runner_ref = os.getenv("CANVAS_PLUGINS_RUNNER_REF")
+    return runner_ref or os.getenv("CANVAS_PLUGINS_REPO_VERSION") or "unknown"
+
 
 if SENTRY_DSN:
     # Lazy import for faster reload time in dev
@@ -102,7 +160,7 @@ if SENTRY_DSN:
             ExecutingIntegration(),
             PureEvalIntegration(),
         ],
-        release=os.getenv("CANVAS_PLUGINS_REPO_VERSION", "unknown"),
+        release=sentry_release(),
         send_default_pii=True,
         spotlight=False,
         traces_sample_rate=0.0,
@@ -132,6 +190,10 @@ Plugin = TypedDict(
         "usage_units": NotRequired[frozenset[str]],
     },
 )
+
+# glibc's call to return freed memory to the operating system; other C libraries lack it.
+# The canvas CLI imports this module on Windows, where CDLL(None) raises.
+_malloc_trim = getattr(ctypes.CDLL(None), "malloc_trim", None) if sys.platform == "linux" else None
 
 # a global dictionary of loaded plugins
 LOADED_PLUGINS: dict[str, Plugin] = {}
@@ -232,6 +294,228 @@ def _ensure_sqlite_schema() -> None:
     _sqlite_schema_initialized = True
 
 
+def llm_error_kind(exc: GatewayError) -> str:
+    """Whether a failed gateway call is worth retrying.
+
+    ``LLM_UNAVAILABLE`` is an outage: the gateway or Anthropic answered 5xx or 429,
+    or the connection failed. ``LLM_REFUSED`` is everything the same request would
+    hit again: a budget or ceiling (402), a model not enabled (404), a bad key
+    (401), or a refused feature (400).
+    """
+    return "LLM_UNAVAILABLE" if exc.is_outage else "LLM_REFUSED"
+
+
+AGENT_RUN_SLOTS = threading.BoundedSemaphore(PLUGIN_RUNNER_MAX_AGENT_RUNS)
+# Of those, the ones an extended run (manifest `run_seconds` above the default) may hold,
+# so long runs cannot take every thread from the agents people are waiting on.
+EXTENDED_AGENT_RUN_SLOTS = threading.BoundedSemaphore(PLUGIN_RUNNER_MAX_EXTENDED_AGENT_RUNS)
+
+
+# How often a streamed run reports it is alive when nothing else happened, and how
+# often the stream checks for tool events and for the run finishing.
+HEARTBEAT_SECONDS = 2.0
+PROGRESS_POLL_SECONDS = 0.25
+
+
+@dataclass
+class _AgentExecution:
+    """How a run's agent finished: a failure response, or its result and tool grant."""
+
+    failure: EventResponse | None = None
+    result: Any = None
+    effect_grant: Any = None
+
+
+# Runs whose call ended while their agent's thread kept running, and the most of them
+# whose slots are freed for other runs. Past the ceiling an ended call keeps its slots, so
+# plugin code that blocks cannot pile up threads without bound.
+_orphaned_runs = 0
+_orphaned_runs_lock = threading.Lock()
+MAX_ORPHANED_AGENT_RUNS = PLUGIN_RUNNER_MAX_ORPHANED_AGENT_RUNS
+
+
+class _RunSlots:
+    """The agent-run slots one run holds, released once, by whichever side ends first.
+
+    Normally the agent's thread releases them when it finishes. Python cannot stop a
+    thread, so a run blocked outside a model call (CPU-bound plugin code, a hung I/O call)
+    would otherwise keep its slots after its call ended, and a few such runs would turn
+    every later run away as busy. An ended call frees them only while fewer than
+    MAX_ORPHANED_AGENT_RUNS runs are orphaned this way.
+    """
+
+    def __init__(self, extended: bool) -> None:
+        self.extended = extended
+        self._held = True
+        self._orphaned = False
+        self._lock = threading.Lock()
+
+    def release(self) -> None:
+        """The agent's thread finished: free the slots, or stop counting it as orphaned."""
+        global _orphaned_runs
+        with self._lock:
+            held, self._held = self._held, False
+            if self._orphaned:
+                with _orphaned_runs_lock:
+                    _orphaned_runs -= 1
+        if held:
+            self._free()
+
+    def release_for_ended_call(self) -> bool:
+        """Free the slots of a run still running after its call ended, within the ceiling."""
+        global _orphaned_runs
+        with self._lock:
+            if not self._held:
+                return False
+            with _orphaned_runs_lock:
+                if _orphaned_runs >= MAX_ORPHANED_AGENT_RUNS:
+                    return False
+                _orphaned_runs += 1
+            self._held = False
+            self._orphaned = True
+        self._free()
+        return True
+
+    def _free(self) -> None:
+        if self.extended:
+            EXTENDED_AGENT_RUN_SLOTS.release()
+        AGENT_RUN_SLOTS.release()
+
+
+def _stream_progress(
+    recorder: RunRecorder,
+    execute: Callable[[], _AgentExecution],
+    on_call_ended: Callable[[], None] = lambda: None,
+) -> Generator[EventResponse, None, _AgentExecution]:
+    """Run ``execute`` on its own thread, streaming the run's progress until it returns.
+
+    The thread runs in a copy of this context and closes its database connections when
+    it finishes. A heartbeat goes out whenever HEARTBEAT_SECONDS pass without another
+    event, so the person waiting on the run can tell it is alive. Reply text that
+    arrives between polls goes out as one event. ``on_call_ended`` is called when the
+    stream is closed, as when the call passes its deadline, while ``execute`` is still
+    running.
+    """
+    feed = recorder.progress
+    assert feed is not None
+    outcome: list[_AgentExecution] = []
+    finished = threading.Event()
+    run_context = contextvars.copy_context()
+
+    def work() -> None:
+        try:
+            outcome.append(run_context.run(execute))
+        finally:
+            connections.close_all()
+            finished.set()
+
+    started = monotonic()
+    threading.Thread(target=work, name="agent-run", daemon=True).start()
+    last_sent = started
+
+    def progress(event: ProgressEvent | None = None) -> EventResponse:
+        return EventResponse(
+            progress=AgentRunProgress(
+                kind=event.kind if event else "heartbeat",
+                phase=recorder.phase,
+                elapsed_ms=int((monotonic() - started) * 1000),
+                label=event.label if event else "",
+                ok=event.ok if event else False,
+                text=event.text if event else "",
+            )
+        )
+
+    try:
+        while not finished.is_set():
+            if (event := feed.next(timeout=PROGRESS_POLL_SECONDS)) is not None:
+                yield progress(event)
+                last_sent = monotonic()
+            elif monotonic() - last_sent >= HEARTBEAT_SECONDS:
+                yield progress()
+                last_sent = monotonic()
+    finally:
+        if not finished.is_set():
+            on_call_ended()
+    while (event := feed.next(timeout=0)) is not None:
+        yield progress(event)
+    return outcome[0] if outcome else _AgentExecution(failure=EventResponse(success=False))
+
+
+def _with_type_only(run_id: str) -> Callable[[Any, Any], Any]:
+    """An event processor replacing each exception's message with its type and ``run_id``,
+    and dropping the event's breadcrumbs.
+
+    A message can carry chart text: a pydantic ``input_value=``, a ``KeyError`` on a
+    chart-derived key, or a plugin's f-string. The breadcrumbs carry it too: each log line,
+    the run's traceback included, is published to Redis, which Sentry records as a breadcrumb.
+    """
+
+    def process(event: Any, hint: Any) -> Any:
+        for value in (event.get("exception") or {}).get("values") or []:
+            value["value"] = f"{value.get('type') or 'Exception'} in agent run {run_id}"
+        event.pop("breadcrumbs", None)
+        return event
+
+    return process
+
+
+def _report_agent_exception(message: str, exc: BaseException, run_id: str) -> None:
+    """Log and report an agent run's exception without frame locals, message, or breadcrumbs.
+
+    An agent's frames and messages hold the conversation, tool results, and document text,
+    which are patient data; the type and where it happened are what diagnosis needs, and
+    the run record already holds the run. The logged exception reaches Sentry too, so both
+    go through the scope.
+    """
+    # An isolation scope, since that is where breadcrumbs are kept: the publish of this
+    # traceback is discarded with it rather than left for the process's next event.
+    with sentry_sdk.isolation_scope() as scope:
+        scope.add_event_processor(without_frame_locals)
+        scope.add_event_processor(_with_type_only(run_id))
+        log.exception(message)
+        sentry_sdk.capture_exception(exc)
+
+
+def _agent_run_summary(
+    recorder: RunRecorder,
+    *,
+    effects_returned: int = 0,
+    effects_dropped: int = 0,
+) -> AgentRunSummary:
+    """What a run did, for home-app's run record."""
+    return AgentRunSummary(
+        model_calls=recorder.model_calls,
+        stop_reason=recorder.stop_reason,
+        effects_returned=effects_returned,
+        effects_dropped=effects_dropped,
+        tool_calls=[
+            AgentToolCall(
+                name=call.name,
+                ok=call.ok,
+                error_type=call.error_type,
+                duration_ms=call.duration_ms,
+            )
+            for call in recorder.tool_calls
+        ],
+    )
+
+
+def _invoke_agent_hook(agent: Any, hook_name: str, *args: Any) -> None:
+    """Invoke an :class:`AgentPlugin` lifecycle hook, swallowing any exception.
+
+    Lifecycle hooks (``on_run_start``, ``on_run_end``, ``on_run_error``) are
+    observability seams — they emit telemetry, log timings, etc. — not core
+    logic. A hook that raises is a bug in the plugin's *observability* code,
+    and must not prevent the agent's actual ``load_state`` → ``run`` →
+    ``save_state`` lifecycle from completing (or its error from propagating).
+    Anything thrown by the hook is logged and discarded.
+    """
+    try:
+        getattr(agent, hook_name)(*args)
+    except Exception:
+        log.exception(f"RunAgent: agent hook {hook_name!r} raised; ignoring")
+
+
 class PluginRunner(PluginRunnerServicer):
     """This process runs provided plugins that register interest in incoming events."""
 
@@ -254,6 +538,9 @@ class PluginRunner(PluginRunnerServicer):
             event_type = event.type
             event_name = event.name
             relevant_plugins = EVENT_HANDLER_MAP[event_name]
+            if request.HasField("recipients"):
+                recipients = set(request.recipients.plugin_names)
+                relevant_plugins = [p for p in relevant_plugins if p.split(":")[0] in recipients]
             relevant_plugin_handlers = []
 
             log.debug(f"Processing {relevant_plugins} for {event_name}")
@@ -313,10 +600,15 @@ class PluginRunner(PluginRunnerServicer):
 
                     namespace_config = plugin.get("namespace_config")
 
-                    secrets = plugin.get("secrets", {})
-
-                    secrets.update(
-                        {"graphql_jwt": token_for_plugin(plugin_name=plugin_name, audience="home")}
+                    # A handler never gets the plugin's gateway key: only the runner builds
+                    # the gateway from it, for the plugin's agents.
+                    secrets = {
+                        name: value
+                        for name, value in (plugin.get("secrets") or {}).items()
+                        if name != GATEWAY_KEY_SECRET
+                    }
+                    secrets["graphql_jwt"] = token_for_plugin(
+                        plugin_name=plugin_name, audience="home"
                     )
 
                     try:
@@ -389,8 +681,12 @@ class PluginRunner(PluginRunnerServicer):
                             apply_effects_to_context(effects, event=event)
 
                     except Exception as e:
-                        log.exception(f"Encountered exception in plugin {plugin_name}")
-                        sentry_sdk.capture_exception(e)
+                        # A handler's frames hold the event's context, such as a SimpleAPI
+                        # request's body, so the report leaves their locals out.
+                        with sentry_sdk.new_scope() as scope:
+                            scope.add_event_processor(without_frame_locals)
+                            log.exception(f"Encountered exception in plugin {plugin_name}")
+                            sentry_sdk.capture_exception(e)
                         continue
 
                     effect_list += effects
@@ -428,6 +724,339 @@ class PluginRunner(PluginRunnerServicer):
                 request_finished.send(sender=self.__class__)
 
             yield EventResponse(success=True, effects=effect_list)
+
+    def RunAgent(self, request: RunAgentRequest, context: Any) -> Iterable[EventResponse]:
+        """Invoke an AgentPlugin subclass and stream its emitted effects.
+
+        Called by home-app's ``run_agent`` Celery task in response to a
+        ``RunAgentEffect`` from a plugin trigger handler. Resolves the agent
+        class from :data:`LOADED_PLUGINS`, drives
+        ``load_state`` → ``run`` → ``save_state`` inside the plugin's
+        database context, and yields the emitted effects in a single
+        ``EventResponse``.
+
+        home-app serializes runs on one scope with a lease it holds until the
+        run's effects are dispatched, and bounds the call with a deadline the
+        lease outlives. A run whose call is no longer active once ``run()``
+        returns has passed that deadline, so it neither saves state nor
+        returns effects. LLM access goes
+        through Canvas's inference gateway: the gateway is built from the
+        plugin's own ``INFERENCE_GATEWAY_URL`` and ``INFERENCE_GATEWAY_KEY``
+        secrets, attributed to the plugin, agent, and run.
+        Gateway refusals and outages come back as
+        ``LLM_REFUSED`` and ``LLM_UNAVAILABLE`` so home-app retries only the latter.
+        """
+        module_path, _, class_name = request.agent_id.partition(":")
+        base_plugin_name = module_path.split(".", 1)[0]
+        registry_key = f"{base_plugin_name}:{module_path}:{class_name}"
+        # The plugin chooses the id, so one no plugin loaded is not a metric series of its own.
+        metric_agent_id = request.agent_id if registry_key in LOADED_PLUGINS else "unknown"
+        with metrics.measure(
+            metrics.get_qualified_name(self.RunAgent),
+            extra_tags={"agent_id": metric_agent_id},
+        ):
+            if not module_path or not class_name:
+                log.error(f"RunAgent: invalid agent_id={request.agent_id!r}")
+                yield EventResponse(success=False, effects=[])
+                return
+
+            # `plugin_name` is the plugin whose handler emitted the RunAgentEffect,
+            # stamped by this runner when the handler ran. An agent runs with its own
+            # plugin's gateway key, data namespace, and tool grants, so only that
+            # plugin may run it.
+            if request.plugin_name != base_plugin_name:
+                log.error(
+                    f"RunAgent: plugin {request.plugin_name!r} cannot run agent "
+                    f"{request.agent_id!r}, which belongs to {base_plugin_name!r}"
+                )
+                yield EventResponse(success=False, effects=[])
+                return
+
+            if registry_key not in LOADED_PLUGINS:
+                # Also a runner still loading its plugins after a restart, which home-app
+                # retries.
+                log.error(
+                    f"RunAgent: agent class not loaded — "
+                    f"agent_id={request.agent_id} registry_key={registry_key}"
+                )
+                yield EventResponse(success=False, effects=[], error_kind="AGENT_NOT_LOADED")
+                return
+
+            plugin = LOADED_PLUGINS[registry_key]
+            agent_class = plugin["class"]
+            # A plugin's handlers and applications load beside its agents; only an
+            # agent runs here.
+            if not (isinstance(agent_class, type) and issubclass(agent_class, AgentPlugin)):
+                log.error(f"RunAgent: {request.agent_id!r} is not an agent")
+                yield EventResponse(success=False, effects=[])
+                return
+            namespace_config = plugin.get("namespace_config")
+
+            # run_tool_loop records model and tool calls here for home-app's run record. The
+            # gateway is bound to it, so a client built from a copy kept past the run is refused.
+            recorder = RunRecorder()
+            try:
+                gateway = gateway_from_plugin_secrets(
+                    plugin.get("secrets") or {},
+                    instance=CUSTOMER_IDENTIFIER,
+                    plugin=base_plugin_name,
+                    agent=request.agent_id,
+                    run_id=request.run_id,
+                    recorder=recorder,
+                )
+            except LLMGatewayConfigurationError as exc:
+                log.error(f"RunAgent: cannot dispatch agent — {exc}")
+                yield EventResponse(success=False, effects=[], error_kind="LLM_NOT_CONFIGURED")
+                return
+
+            try:
+                trigger_payload = (
+                    json.loads(request.trigger_payload) if request.trigger_payload else {}
+                )
+            except json.JSONDecodeError as exc:
+                log.error(
+                    f"RunAgent: invalid trigger_payload JSON for agent_id={request.agent_id}: {exc}"
+                )
+                yield EventResponse(success=False, effects=[])
+                return
+
+            db_namespace = namespace_config["namespace"] if namespace_config else None
+            db_access_level = namespace_config["access_level"] if namespace_config else "read"
+
+            sentry_sdk.set_tag("agent-id", request.agent_id)
+            log.info(
+                f"RunAgent: invoking agent_id={request.agent_id} "
+                f"scope_key={request.scope_key} run_id={request.run_id} "
+                f"trigger={request.handler_name}"
+            )
+
+            if not AGENT_RUN_SLOTS.acquire(blocking=False):
+                log.warning(
+                    f"RunAgent: {PLUGIN_RUNNER_MAX_AGENT_RUNS} agent run(s) already in progress; "
+                    f"turning away agent_id={request.agent_id} run_id={request.run_id} to retry"
+                )
+                sentry_sdk.set_tag("agent-id", None)
+                yield EventResponse(success=False, effects=[], error_kind="RUNNER_BUSY")
+                return
+
+            run_seconds = agent_run_seconds(plugin.get("handler") or {})
+            extended = run_seconds > DEFAULT_RUN_SECONDS
+            if extended and not EXTENDED_AGENT_RUN_SLOTS.acquire(blocking=False):
+                AGENT_RUN_SLOTS.release()
+                log.warning(
+                    f"RunAgent: {PLUGIN_RUNNER_MAX_EXTENDED_AGENT_RUNS} extended agent run(s) "
+                    f"already in progress; turning away agent_id={request.agent_id} "
+                    f"run_id={request.run_id} to retry"
+                )
+                sentry_sdk.set_tag("agent-id", None)
+                yield EventResponse(success=False, effects=[], error_kind="EXTENDED_RUNS_BUSY")
+                return
+            slots = _RunSlots(extended)
+
+            # The tool loop stops making model calls short of home-app's deadline, after
+            # which the run's lease can go to the next run of the same scope.
+            # home-app sets the call's timeout from the same manifest entry; the shorter of
+            # the two stands.
+            remaining = context.time_remaining() if context is not None else None
+            recorder.deadline = monotonic() + min(
+                run_seconds, remaining if remaining is not None else run_seconds
+            )
+            recorder.max_tool_result_chars = RUN_TOOL_RESULT_CHARS
+
+            def execute() -> _AgentExecution:
+                """Run the agent and release its slots; never raises."""
+                outcome = _AgentExecution()
+                sentry_sdk.set_tag("agent-id", request.agent_id)
+                recorder_token = current_recorder.set(recorder)
+                try:
+                    with (
+                        plugin_context(f"{module_path}.{class_name}"),
+                        plugin_database_context(
+                            base_plugin_name,
+                            namespace=db_namespace,
+                            access_level=db_access_level,
+                        ),
+                    ):
+                        agent = agent_class()
+                        recorder.max_model_calls = min(agent.max_model_calls, MAX_MODEL_CALLS)
+                        # home-app validated the subject and decided the requester's
+                        # permissions and capabilities before enqueuing the run. A
+                        # capability this SDK does not know names nothing its tools
+                        # check, so it is left out.
+                        agent.subject = RunSubject(
+                            patient_id=request.subject.patient_id or None,
+                            note_id=request.subject.note_id or None,
+                            claim_id=request.subject.claim_id or None,
+                            document_id=request.subject.document_id or None,
+                        )
+                        agent.requester = RunRequester(
+                            staff_id=request.requester.staff_id or None,
+                            permissions=(
+                                None
+                                if request.requester.all_permissions
+                                else frozenset(request.requester.permissions)
+                            ),
+                        )
+                        agent.capabilities = frozenset(
+                            Capability(name)
+                            for name in request.capabilities
+                            if name in {known.value for known in Capability}
+                        )
+                        # The manifest's components.agents[].tools grant is what the
+                        # agent may do, less the tools its requester could not use.
+                        # `allowed` holds tool names and `@category` references,
+                        # `denied` is subtracted after expansion, and an agent whose
+                        # manifest grants nothing gets no tools. The agent's registry is
+                        # swapped for the scoped view, and the effect types the
+                        # remaining tools declare bound what the agent may return below,
+                        # bare or, for tools listed under `approve`, as proposals.
+                        outcome.effect_grant = apply_tool_grant(
+                            agent, (plugin.get("handler") or {}).get("tools") or {}
+                        )
+                        agent.run_id = request.run_id
+                        agent.secrets = agent_secrets(plugin.get("secrets") or {})
+                        # Lifecycle hooks: on_run_start before
+                        # load_state, on_run_end after a successful save_state,
+                        # on_run_error if anything in between raises. Hook
+                        # failures are swallowed by `_invoke_agent_hook` so a
+                        # botched hook can't crash the underlying run.
+                        _invoke_agent_hook(agent, "on_run_start", request.scope_key)
+                        try:
+                            state = agent.load_state(request.scope_key)
+                            result = agent.run(state, gateway, trigger_payload)
+                            outcome.result = result
+                            if context is not None and not context.is_active():
+                                raise RunDeadlineExceeded(
+                                    "the RunAgent call ended before run() returned; "
+                                    "its state and effects are discarded"
+                                )
+                            refuse_too_many_effects(result.effects, outcome.effect_grant)
+                            agent.save_state(request.scope_key, result.state)
+                            _invoke_agent_hook(agent, "on_run_end", result)
+                        except Exception as run_exc:
+                            _invoke_agent_hook(agent, "on_run_error", run_exc)
+                            raise
+                except GatewayError as exc:
+                    # The gateway refused the call or could not complete it. Only an
+                    # outage is worth retrying: a refusal (budget, model, auth,
+                    # request shape) would be refused again.
+                    error_kind = llm_error_kind(exc)
+                    log.warning(
+                        f"RunAgent: agent {request.agent_id} LLM call failed ({error_kind}): {exc}"
+                    )
+                    outcome.failure = EventResponse(
+                        success=False,
+                        effects=[],
+                        error_kind=error_kind,
+                        agent_run=_agent_run_summary(recorder),
+                    )
+                except TooManyEffects as exc:
+                    # The platform would apply none of them, so the state is not saved either.
+                    log.warning(f"RunAgent: agent {request.agent_id} run {request.run_id}: {exc}")
+                    outcome.failure = EventResponse(
+                        success=False,
+                        effects=[],
+                        error_kind="TOO_MANY_EFFECTS",
+                        agent_run=_agent_run_summary(recorder),
+                    )
+                except RunDeadlineExceeded as exc:
+                    log.warning(
+                        f"RunAgent: agent {request.agent_id} run {request.run_id} stopped: {exc}"
+                    )
+                    outcome.failure = EventResponse(
+                        success=False, effects=[], agent_run=_agent_run_summary(recorder)
+                    )
+                except Exception as exc:
+                    _report_agent_exception(
+                        f"RunAgent: agent {request.agent_id} raised", exc, request.run_id
+                    )
+                    outcome.failure = EventResponse(
+                        success=False, effects=[], agent_run=_agent_run_summary(recorder)
+                    )
+                finally:
+                    current_recorder.reset(recorder_token)
+                    # A client the agent's code kept makes no model call after its run.
+                    recorder.close()
+                    # Released before anything is yielded, so the slot frees as soon as
+                    # the agent finishes rather than when the caller drains the stream.
+                    slots.release()
+                    sentry_sdk.set_tag("agent-id", None)
+
+                return outcome
+
+            if request.stream_progress:
+                # The agent runs on its own thread while this call streams its progress.
+                recorder.progress = ProgressFeed(agent_progress_level(plugin.get("handler") or {}))
+
+                def call_ended() -> None:
+                    # The call is over but the agent's thread is not. It makes no more
+                    # model calls and stops at its next checkpoint; its slots stop counting
+                    # while few runs are stuck this way; and it is reported.
+                    recorder.close()
+                    recorder.deadline = monotonic()
+                    freed = slots.release_for_ended_call()
+                    message = (
+                        f"RunAgent: agent {request.agent_id} run {request.run_id} is still "
+                        "running after its call ended; "
+                        + ("its slot is freed" if freed else "it keeps its slot")
+                    )
+                    log.error(message)
+                    sentry_sdk.capture_message(message, level="error")
+
+                execution = yield from _stream_progress(recorder, execute, call_ended)
+            else:
+                execution = execute()
+            sentry_sdk.set_tag("agent-id", None)
+
+            if execution.failure is not None:
+                yield execution.failure
+                return
+            result = execution.result
+            effect_grant = execution.effect_grant
+            assert result is not None and effect_grant is not None
+
+            # Agent effects carry no classname. home-app reads a classname as a CQM
+            # protocol identifier: ProtocolCardEffectInterpreter keys a card on
+            # `{classname}|{plugin_name}` when one is set, ignoring the effect's own
+            # `key`, which would put every card an agent emits for a patient in one row.
+            granted_effects, ungranted = split_granted_effects(result.effects, effect_grant)
+            for effect in ungranted:
+                log.warning(
+                    f"RunAgent: dropping {EffectType.Name(effect.type)} from agent "
+                    f"{request.agent_id}; no tool its manifest grants stages that effect"
+                )
+            emitted_effects = [
+                Effect(
+                    type=effect.type,
+                    payload=effect.payload,
+                    plugin_name=base_plugin_name,
+                    # The agent, not the trigger handler that started it, so the
+                    # security audit names the agent behind each write.
+                    handler_name=class_name,
+                    actor=request.requester.actor,
+                    source=request.requester.source or "agent",
+                )
+                for effect in granted_effects
+            ]
+            emitted_effects = permitted_usage(
+                emitted_effects, plugin.get("usage_units", frozenset())
+            )
+            emitted_effects = validate_effects(emitted_effects)
+
+            log.info(
+                f"RunAgent: agent_id={request.agent_id} run_id={request.run_id} "
+                f"completed with {len(emitted_effects)} effect(s)"
+            )
+
+            yield EventResponse(
+                success=True,
+                effects=emitted_effects,
+                agent_run=_agent_run_summary(
+                    recorder,
+                    effects_returned=len(result.effects),
+                    effects_dropped=len(result.effects) - len(emitted_effects),
+                ),
+            )
 
     def ReloadPlugins(
         self, request: ReloadPluginsRequest, context: Any
@@ -486,6 +1115,21 @@ class PluginRunner(PluginRunnerServicer):
 
         return GetRegisteredEventTypesResponse(
             event_types=sorted(snapshot.event_types),
+            registry_version=snapshot.version,
+            ready=snapshot.ready,
+        )
+
+    def GetEventTypePlugins(
+        self, request: GetEventTypePluginsRequest, context: Any
+    ) -> GetEventTypePluginsResponse:
+        """Return the plugins that have at least one handler for each event type."""
+        snapshot = EVENT_REGISTRY.snapshot()
+
+        return GetEventTypePluginsResponse(
+            event_types=[
+                EventTypePlugins(event_type=event_type, plugin_names=sorted(plugin_names))
+                for event_type, plugin_names in sorted(snapshot.plugin_names.items())
+            ],
             registry_version=snapshot.version,
             ready=snapshot.ready,
         )
@@ -604,11 +1248,42 @@ def synchronize_plugins(run_once: bool = False) -> None:
             if plugin_name:
                 message += f' for plugin "{plugin_name}"'
 
-            log.exception(f"synchronize_plugins: {message}")
-            sentry_sdk.capture_exception(e)
+            # This frame and install_plugin's hold the plugin's secrets.
+            with sentry_sdk.new_scope() as scope:
+                scope.add_event_processor(without_frame_locals)
+                log.exception(f"synchronize_plugins: {message}")
+                sentry_sdk.capture_exception(e)
+
+        # The functions above have returned, so none of their locals keep the replaced
+        # version reachable.
+        release_replaced_plugins()
 
         if run_once:
             break
+
+
+def release_replaced_plugins() -> None:
+    """Free the plugin versions that a reload or unload replaced.
+
+    A plugin's modules, functions, and sandbox scopes refer to each other in cycles, so
+    only the cyclic garbage collector can free them. Its automatic full collections are
+    too rare to keep up with reloads: they wait until enough new objects accumulate
+    relative to everything the runner has loaded.
+
+    `typing` caches the results of subscriptions such as `Optional[SomeClass]` for the whole
+    process, and one cached entry keeps a plugin's class, its module, and everything that
+    module imported reachable. The caches only save time, so they are emptied first.
+
+    The old version serves until the new one has loaded, so both are in memory at once.
+    glibc keeps the pages freed afterwards unless it is asked to return them.
+    """
+    for clear_cache in typing._cleanups:  # type: ignore[attr-defined]
+        clear_cache()
+
+    gc.collect()
+
+    if _malloc_trim is not None:
+        _malloc_trim(0)
 
 
 def synchronize_plugins_and_report_errors() -> None:
@@ -641,8 +1316,11 @@ def synchronize_plugins_and_report_errors() -> None:
                     f"(startup retry {startup_retries}/{STARTUP_RETRY_LIMIT})"
                 )
             else:
-                log.exception("synchronize_plugins: error")
-                sentry_sdk.capture_exception(e)
+                # synchronize_plugins' frame keeps the last plugin's secrets.
+                with sentry_sdk.new_scope() as scope:
+                    scope.add_event_processor(without_frame_locals)
+                    log.exception("synchronize_plugins: error")
+                    sentry_sdk.capture_exception(e)
 
         # don't crush redis if we're retrying in a tight loop
         sleep(0.5)
@@ -808,8 +1486,11 @@ def verify_plugin_namespace_access(
     except NamespaceAccessError:
         raise
     except Exception as e:
-        log.exception(f"Failed to verify namespace access for plugin '{plugin_name}'")
-        sentry_sdk.capture_exception(e)
+        # This frame holds the plugin's secrets and the access key.
+        with sentry_sdk.new_scope() as scope:
+            scope.add_event_processor(without_frame_locals)
+            log.exception(f"Failed to verify namespace access for plugin '{plugin_name}'")
+            sentry_sdk.capture_exception(e)
         raise NamespaceAccessError(
             f"Unexpected error verifying namespace access for plugin '{plugin_name}': {e}"
         ) from e
@@ -1038,6 +1719,42 @@ def _report_legacy_sandbox(name: str, reasons: list[str], errors: dict[str | Non
         )
 
 
+def _report_open_routes(name: str, path: pathlib.Path) -> None:
+    """Report API handlers whose ``authenticate`` admits every caller.
+
+    ``canvas validate`` refuses these, but a plugin uploaded through the admin never runs it,
+    so the runner checks at load as well. It reports without refusing: plugins already
+    installed with open routes keep working until their authors fix them. A failure in the
+    check itself is logged and never stops the plugin loading.
+    """
+    try:
+        found = find_open_routes(path)
+    except Exception as e:
+        log.warning(f'Could not check plugin "{name}" for open API routes: {type(e).__name__}')
+
+        return
+
+    if not found:
+        return
+
+    lines = [f"{rel}:{route.line} {route.describe()}" for rel, route in found]
+
+    log.error(
+        f'Plugin "{name}" has API handlers that admit every caller without a login: '
+        + "; ".join(lines)
+    )
+
+    with sentry_sdk.new_scope() as scope:
+        scope.set_tag("plugin-name", name)
+        scope.set_tag("open-route-kinds", ",".join(sorted({route.kind for _, route in found})))
+        scope.set_context("open_routes", {"plugin": name, "handlers": lines})
+        scope.fingerprint = ["plugin-open-route", name]
+        sentry_sdk.capture_message(
+            f'Plugin "{name}" has API handlers that admit every caller without a login',
+            level="error",
+        )
+
+
 def _load_plugin_handlers(
     name: str,
     path: pathlib.Path,
@@ -1184,7 +1901,7 @@ def import_plugin(path: pathlib.Path) -> bool:
         # existing. If installed via another method we still need to avoid crashing
         # the entire runner if there's no manifest.
         if not manifest_file.exists():
-            log.exception(f'Unable to load plugin "{name}", missing {MANIFEST_FILE_NAME}')
+            log.error(f'Unable to load plugin "{name}", missing {MANIFEST_FILE_NAME}')
             return False
 
         manifest_json_str = manifest_file.read_text()
@@ -1204,8 +1921,11 @@ def import_plugin(path: pathlib.Path) -> bool:
             try:
                 secrets_json = json.load(secrets_file.open())
             except Exception as e:
-                log.exception(f'Unable to load secrets for plugin "{name}"')
-                sentry_sdk.capture_exception(e)
+                # The JSON decoder's frames hold the file's text.
+                with sentry_sdk.new_scope() as scope:
+                    scope.add_event_processor(without_frame_locals)
+                    log.exception(f'Unable to load secrets for plugin "{name}"')
+                    sentry_sdk.capture_exception(e)
 
         # Process custom_data configuration
         namespace_config: dict | None = None
@@ -1260,15 +1980,19 @@ def import_plugin(path: pathlib.Path) -> bool:
                 cast(list, components.get("protocols", []))
                 + cast(list, components.get("applications", []))
                 + cast(list, components.get("handlers", []))
+                + cast(list, components.get("agents", []))
             )
         except Exception as e:
-            log.exception(f'Unable to load plugin "{name}"')
-            sentry_sdk.capture_exception(e)
+            with sentry_sdk.new_scope() as scope:
+                scope.add_event_processor(without_frame_locals)
+                log.exception(f'Unable to load plugin "{name}"')
+                sentry_sdk.capture_exception(e)
 
             return False
 
         # TODO when we encounter an exception here, disable the plugin in response
         results = sandbox_plugin_handlers(name, path, handlers)
+        _report_open_routes(name, path)
         units = usage_units(manifest_json)
 
         any_failed = False
@@ -1301,6 +2025,8 @@ def import_plugin(path: pathlib.Path) -> bool:
 
                 LOADED_PLUGINS[name_and_class]["class"] = result[handler_class]
                 LOADED_PLUGINS[name_and_class]["sandbox"] = result
+                # The manifest entry carries an agent's tool grant, which an update can narrow.
+                LOADED_PLUGINS[name_and_class]["handler"] = r.handler
                 LOADED_PLUGINS[name_and_class]["secrets"] = secrets_json
                 LOADED_PLUGINS[name_and_class]["namespace_config"] = namespace_config
                 LOADED_PLUGINS[name_and_class]["usage_units"] = units
@@ -1420,12 +2146,19 @@ def reconcile_plugins(specified_plugin_paths: list[str] | None = None) -> None:
     for plugin_path in plugin_paths:
         try:
             import_plugin(plugin_path)
-        except NamespaceAccessError as e:
-            log.error(f"Namespace access error loading plugin from '{plugin_path}': {e}")
-            sentry_sdk.capture_exception(e)
         except Exception as e:
-            log.exception(f"Unexpected error loading plugin from '{plugin_path}'")
-            sentry_sdk.capture_exception(e)
+            # import_plugin's frames hold the plugin's secrets.
+            with sentry_sdk.new_scope() as scope:
+                scope.add_event_processor(without_frame_locals)
+                if isinstance(e, NamespaceAccessError):
+                    log.error(f"Namespace access error loading plugin from '{plugin_path}': {e}")
+                else:
+                    log.exception(f"Unexpected error loading plugin from '{plugin_path}'")
+                sentry_sdk.capture_exception(e)
+
+        # Free this plugin's old version before the next plugin loads, so that only one
+        # plugin at a time has two versions in memory.
+        release_replaced_plugins()
 
     # if a plugin has been uninstalled/disabled remove it from LOADED_PLUGINS
     for name, plugin in LOADED_PLUGINS.copy().items():
@@ -1462,14 +2195,16 @@ def reload_plugin(path: pathlib.Path) -> None:
 
     try:
         loaded = import_plugin(path)
-    except NamespaceAccessError as e:
-        loaded = False
-        log.error(f"Namespace access error loading plugin from '{path}': {e}")
-        sentry_sdk.capture_exception(e)
     except Exception as e:
         loaded = False
-        log.exception(f"Unexpected error loading plugin from '{path}'")
-        sentry_sdk.capture_exception(e)
+        # import_plugin's frames hold the plugin's secrets.
+        with sentry_sdk.new_scope() as scope:
+            scope.add_event_processor(without_frame_locals)
+            if isinstance(e, NamespaceAccessError):
+                log.error(f"Namespace access error loading plugin from '{path}': {e}")
+            else:
+                log.exception(f"Unexpected error loading plugin from '{path}'")
+            sentry_sdk.capture_exception(e)
 
     if loaded:
         # Remove handlers that existed in the previous version but are gone from
@@ -1492,13 +2227,24 @@ def reload_plugin(path: pathlib.Path) -> None:
 # NOTE: specified_plugin_paths powers the `canvas run-plugins` command
 def main(specified_plugin_paths: list[str] | None = None) -> None:
     """Run the server and the synchronize_plugins loop."""
+    if not settings.PLUGIN_RUNNER_SIGNING_KEY:
+        raise ImproperlyConfigured(
+            "PLUGIN_RUNNER_SIGNING_KEY is not set. Deployed runners need it to sign each "
+            "plugin's GraphQL token; with ENV other than production a development key "
+            "is used."
+        )
+    egress_config.require_confinement()
+
     port = "50051"
 
     # A stamp left by a previous runner process describes routes this process has
     # not loaded yet, so home-app sends every event until the first rebuild.
     EVENT_REGISTRY.mark_not_ready()
 
-    executor = ThreadPoolExecutor(max_workers=settings.PLUGIN_RUNNER_MAX_WORKERS)
+    # Agent runs get their own threads, so a full set of agent runs leaves every worker to events.
+    executor = ThreadPoolExecutor(
+        max_workers=settings.PLUGIN_RUNNER_MAX_WORKERS + settings.PLUGIN_RUNNER_MAX_AGENT_RUNS
+    )
     server = grpc.server(
         thread_pool=executor,
         options=(
@@ -1507,11 +2253,9 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
             ("grpc.max_send_message_length", 64 * 1024 * 1024),
         ),
     )
-    server.add_insecure_port("127.0.0.1:" + port)
-
     add_PluginRunnerServicer_to_server(PluginRunner(), server)
 
-    log.info(f"Starting server, listening on port {port}")
+    log.info(f"Loading plugins before listening on port {port}")
 
     # Only install plugins and start the synchronizer thread if the plugin runner was not started
     # from the CLI
@@ -1523,17 +2267,42 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
 
     reconcile_plugins(specified_plugin_paths)
 
+    # Bind only now: a bound port accepts connections before the server starts and never answers
+    # them, so home-app would hang on its connect deadline for the whole plugin load instead of
+    # failing fast and reporting the runner as not serving.
+    server.add_insecure_port("127.0.0.1:" + port)
+    if settings.PLUGIN_RUNNER_GRPC_SOCKET:
+        server.add_insecure_port(f"unix:{settings.PLUGIN_RUNNER_GRPC_SOCKET}")
+        # home-app's processes run as other users, like any local caller of the TCP port.
+        os.chmod(settings.PLUGIN_RUNNER_GRPC_SOCKET, 0o666)
     server.start()
+
+    log.info(f"Server listening on port {port}")
 
     shutdown_reason = "unknown"
 
-    def handle_signal(signum: int, _frame: object) -> None:
+    def stop(signum: int, _frame: object) -> None:
         nonlocal shutdown_reason
         shutdown_reason = signal.Signals(signum).name
         server.stop(grace=0)
 
-    signal.signal(signal.SIGTERM, handle_signal)
-    signal.signal(signal.SIGINT, handle_signal)
+    def drain_then_stop(signum: int, frame: object) -> None:
+        """Keep answering calls for the drain window, then stop.
+
+        Celery and the web server receive the same SIGTERM and finish their in-flight work,
+        which fires plugin events. A second SIGTERM stops at once.
+        """
+        nonlocal shutdown_reason
+        shutdown_reason = signal.Signals(signum).name
+        drain_seconds = settings.PLUGIN_RUNNER_SHUTDOWN_DRAIN_SECONDS
+        log.info(f"Received SIGTERM, serving for {drain_seconds}s before shutting down")
+        signal.signal(signal.SIGTERM, stop)
+        timer = threading.Timer(drain_seconds, stop, args=(signum, frame))
+        timer.daemon = True
+        timer.start()
+
+    signal.signal(signal.SIGTERM, drain_then_stop)
+    signal.signal(signal.SIGINT, stop)
 
     try:
         server.wait_for_termination()

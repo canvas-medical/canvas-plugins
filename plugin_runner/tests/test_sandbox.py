@@ -1,4 +1,8 @@
+import __future__
+
+import ast
 import builtins
+import copy
 import importlib
 import logging
 import re
@@ -14,21 +18,29 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 from django.db import models as django_models
+from RestrictedPython import compile_restricted_exec
 
 import plugin_runner.sandbox as sandbox_module
+from canvas_sdk.agents import standard_tools
+from canvas_sdk.agents.command_edit_tools import DRAFT_KINDS
+from canvas_sdk.agents.gateway import build_gateway
 from canvas_sdk.tests.shared import params_from_dict
-from canvas_sdk.utils.http import ontologies_http
+from canvas_sdk.utils.http import Http, ontologies_http
+from canvas_sdk.v1.data import Staff
 from canvas_sdk.v1.data.base import (
     MAX_FIELD_SIZE,
     BulkOperationTooLarge,
     CustomModel,
     FieldValueTooLarge,
+    ModelExtension,
     NamespaceWriteDenied,
 )
 from canvas_sdk.v1.plugin_database_context import plugin_database_context
 from plugin_runner.generate_allowed_imports import CANVAS_TOP_LEVEL_MODULES, find_submodules
+from plugin_runner.installation import clear_registered_models, register_plugin_app_config
 from plugin_runner.sandbox import (
     ALLOWED_MODULES,
+    PROTECTED_SCOPE_NAMES,
     EvaluatedModules,
     Sandbox,
     SandboxMode,
@@ -680,6 +692,22 @@ def test_statistics_median_is_importable() -> None:
     assert sandbox.execute()["result"] == 2
 
 
+def test_plugin_code_cannot_reach_the_run_recorder() -> None:
+    """Agent code could otherwise falsify the platform's record of its own runs."""
+    sandbox = _sandbox_from_code("from canvas_sdk.agents.run_record import current_recorder")
+
+    with pytest.raises(ImportError):
+        sandbox.execute()
+
+
+def test_plugin_code_cannot_reach_the_tool_grant() -> None:
+    """Agent code could otherwise widen its own grant or keep effects the grant drops."""
+    sandbox = _sandbox_from_code("from canvas_sdk.agents.grant import apply_tool_grant")
+
+    with pytest.raises(ImportError):
+        sandbox.execute()
+
+
 def test_other_statistics_names_are_refused() -> None:
     """The only name plugin code can import from statistics is median."""
     sandbox = _sandbox_from_code("from statistics import mean")
@@ -855,6 +883,77 @@ def test_sdk_model_meta_is_readable_for_introspection() -> None:
     assert result["field"] == ("first_name", False, "CharField")
     assert result["missing"] == "raised"
     assert result["related"] == "Staff"
+
+
+_RELATION_OWNER = "reverse_relation_owner"
+
+
+@pytest.fixture
+def staff_relation_owner() -> Iterator[None]:
+    """Install a plugin whose CustomModel has a FK to its own proxy of Staff."""
+    custom_staff = type(
+        "OwnerStaff",
+        (Staff, ModelExtension),
+        {"__module__": f"{_RELATION_OWNER}.models", "__qualname__": "OwnerStaff"},
+    )
+    type(
+        "OwnerAssignment",
+        (CustomModel,),
+        {
+            "__module__": f"{_RELATION_OWNER}.models",
+            "__qualname__": "OwnerAssignment",
+            "provider": django_models.ForeignKey(
+                custom_staff,
+                on_delete=django_models.DO_NOTHING,
+                related_name="owner_assignments",
+            ),
+        },
+    )
+    register_plugin_app_config(_RELATION_OWNER)
+    yield
+    # Django sets a proxy target's reverse accessor on the concrete model.
+    delattr(Staff, "owner_assignments")
+    clear_registered_models(_RELATION_OWNER)
+
+
+_STAFF_RELATIONS_SOURCE = """
+from canvas_sdk.v1.data import Staff
+
+try:
+    Staff._meta.get_field("owner_assignments")
+    get_field = "found"
+except Exception as exc:
+    get_field = type(exc).__name__
+
+names = {f.name for f in Staff._meta.get_fields()}
+result = {
+    "listed": "owner_assignments" in names,
+    "get_field": get_field,
+    "core_relation": "default_patients" in names,
+}
+"""
+
+
+@pytest.mark.usefixtures("staff_relation_owner")
+def test_other_plugins_custom_model_reverse_relation_is_hidden() -> None:
+    """Another plugin's CustomModel relation to a core model is not in that model's metadata."""
+    sandbox = _sandbox_from_code(
+        _STAFF_RELATIONS_SOURCE, "reverse_relation_reader.handlers.handler"
+    )
+
+    result = sandbox.execute()["result"]
+
+    assert result == {"listed": False, "get_field": "FieldDoesNotExist", "core_relation": True}
+
+
+@pytest.mark.usefixtures("staff_relation_owner")
+def test_own_custom_model_reverse_relation_is_visible() -> None:
+    """A plugin sees its own CustomModel relation on a core model."""
+    sandbox = _sandbox_from_code(_STAFF_RELATIONS_SOURCE, f"{_RELATION_OWNER}.handlers.handler")
+
+    result = sandbox.execute()["result"]
+
+    assert result == {"listed": True, "get_field": "found", "core_relation": True}
 
 
 @pytest.mark.parametrize(
@@ -1586,6 +1685,100 @@ def test_coalesce_function_import() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "from anthropic import Anthropic",
+        "from anthropic import AsyncAnthropic",
+        "from anthropic import APIStatusError",
+        "from anthropic.types import ToolUseBlock",
+        "import anthropic",
+    ],
+)
+def test_plugin_code_cannot_import_anthropic(statement: str) -> None:
+    """An agent reaches a model only through gateway.client(), which the SDK builds.
+
+    A plugin with its own Anthropic client would send chart data around the inference
+    gateway, its key, its ledger, and the run's attribution. The gateway's key and host
+    are private and its client offers model calls only, which the tests below pin.
+    """
+    sandbox = _sandbox_from_code(statement)
+
+    with pytest.raises(ImportError):
+        sandbox.execute()
+
+
+@pytest.mark.parametrize("attribute", ["_api_key", "_base_url", "_attribution"])
+def test_plugin_code_cannot_read_a_gateways_key_or_host(attribute: str) -> None:
+    """They are private, and the sandbox refuses an underscored name on an SDK object."""
+    scope = _sandbox_from_code(f"def read(gateway):\n    return gateway.{attribute}").execute()
+    gateway = build_gateway(base_url="https://gateway.test", api_key="cnvs_sk_secret")
+
+    with pytest.raises(AttributeError, match="invalid attribute name"):
+        scope["read"](gateway)
+
+
+def test_plugin_code_cannot_reach_the_gateway_clients_anthropic_client() -> None:
+    """The client wraps the Anthropic client privately; only model calls are offered."""
+    scope = _sandbox_from_code("def inner(client):\n    return client._client").execute()
+    client = build_gateway(base_url="https://gateway.test", api_key="k").client()
+
+    with pytest.raises(AttributeError, match="invalid attribute name"):
+        scope["inner"](client)
+
+
+def test_plugin_code_cannot_build_a_gateway() -> None:
+    """The constructor takes a seal plugin code cannot name, so it cannot point one elsewhere."""
+    sandbox = _sandbox_from_code(
+        """
+            from canvas_sdk.agents import LLMGateway
+            LLMGateway(seal=None, base_url="https://elsewhere.invalid", api_key="k")
+        """
+    )
+
+    with pytest.raises(TypeError, match="Only the platform builds a gateway"):
+        sandbox.execute()
+
+
+@pytest.mark.parametrize("factory", ["gateway_from_plugin_secrets", "build_gateway"])
+def test_plugin_code_cannot_import_the_gateway_factory(factory: str) -> None:
+    """Only the runner builds and attributes a gateway; the factories are not exported."""
+    sandbox = _sandbox_from_code(f"from canvas_sdk.agents.gateway import {factory}")
+
+    with pytest.raises(ImportError):
+        sandbox.execute()
+
+
+def test_canvas_sdk_agents_importable_in_sandbox() -> None:
+    """All four agent SDK exports are reachable from plugin code in the sandbox."""
+    sandbox = _sandbox_from_code(
+        """
+            from canvas_sdk.agents import AgentPlugin, AgentRunResult, AgentState, LLMGateway
+            result = (AgentPlugin, AgentRunResult, AgentState, LLMGateway)
+        """
+    )
+
+    scope = sandbox.execute()
+    assert all(cls is not None for cls in scope["result"]), (
+        "AgentPlugin/AgentRunResult/AgentState/LLMGateway should all import inside the sandbox."
+    )
+
+
+def test_run_agent_effect_importable_in_sandbox() -> None:
+    """RunAgentEffect — the plugin-facing trigger effect — is reachable from the sandbox."""
+    sandbox = _sandbox_from_code(
+        """
+            from canvas_sdk.effects.agent import RunAgentEffect
+            result = RunAgentEffect
+        """
+    )
+
+    scope = sandbox.execute()
+    assert scope["result"] is not None, (
+        "RunAgentEffect should import from canvas_sdk.effects.agent."
+    )
+
+
 def test_window_expression_import() -> None:
     """Test that Window, RowRange, and ValueRange can be imported from django.db.models."""
     sandbox = _sandbox_from_code(
@@ -2014,22 +2207,12 @@ def test_forbidden_assignment(code: str) -> None:
         sandbox.execute()
 
 
-GUARD_NAMES = (
-    "_apply_",
-    "_getattr_",
-    "_getitem_",
-    "_getiter_",
-    "_inplacevar_",
-    "_iter_unpack_sequence_",
-    "_print_",
-    "_print",
-    "_unpack_sequence_",
-    "_write_",
-)
+GUARD_NAMES = tuple(sorted(PROTECTED_SCOPE_NAMES))
 
 # Each way Python binds a name, as a template over the name `N`.
 BINDING_FORMS = {
     "assignment": "N = None",
+    "tuple unpacking": "a, N = 1, 2",
     "annotated assignment": "N: object = None",
     "augmented assignment": "N += 1",
     "walrus": "(N := None)",
@@ -2040,12 +2223,17 @@ BINDING_FORMS = {
     "from import as": "from json import dumps as N",
     "except as": "try:\n    pass\nexcept Exception as N:\n    pass",
     "match capture": "match 1:\n    case N:\n        pass",
+    "match as": "match 1:\n    case 1 as N:\n        pass",
     "match star": "match []:\n    case [*N]:\n        pass",
     "match mapping rest": "match {}:\n    case {**N}:\n        pass",
     "def": "def N():\n    pass",
     "class": "class N:\n    pass",
     "global": "def f():\n    global N\n    N = None",
     "function argument": "def f(N):\n    pass",
+    "positional-only argument": "def f(v, N=0, /):\n    pass",
+    "keyword-only argument": "def f(*, N=0):\n    pass",
+    "star argument": "def f(*N):\n    pass",
+    "double-star argument": "def f(**N):\n    pass",
     "lambda argument": "f = lambda N: None",
 }
 
@@ -2062,11 +2250,88 @@ def test_plugin_code_cannot_bind_a_name_the_sandbox_provides(form: str, name: st
         sandbox.execute()
 
 
+@pytest.mark.parametrize("name", GUARD_NAMES)
+def test_plugin_code_cannot_read_a_name_the_sandbox_provides(name: str) -> None:
+    """Reading a guard would let plugin code call it with arguments of its choosing."""
+    sandbox = _sandbox_from_code(f"value = {name}")
+
+    assert sandbox.errors == (f'Line 1: "{name}" is a reserved name.',)
+
+
+@pytest.mark.parametrize(
+    "code",
+    ["_write_ = 1", "def f(_write_):\n    pass", "import json as _write_"],
+    ids=["assignment", "function argument", "import as"],
+)
+def test_binding_a_reserved_name_reports_it_once(code: str) -> None:
+    """The binding check alone reports a binding, so the error is not repeated."""
+    sandbox = _sandbox_from_code(code)
+
+    assert sandbox.errors == ('Line 1: "_write_" is a reserved name.',)
+
+
+TYPE_PARAMETER_FORMS = {
+    "type alias": ("type N = int", "TypeAlias"),
+    "type alias parameter": ("type A[N] = list[N]", "TypeAlias"),
+    "function type parameter": ("def f[N]():\n    pass", "TypeVar"),
+    "class type parameter": ("class C[N]:\n    pass", "TypeVar"),
+    "param spec": ("class C[**N]:\n    pass", "ParamSpec"),
+    "type var tuple": ("def f[*N]():\n    pass", "TypeVarTuple"),
+}
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="PEP 695 syntax needs Python 3.12")
+@pytest.mark.parametrize("name", GUARD_NAMES)
+@pytest.mark.parametrize(
+    ("form", "node"), TYPE_PARAMETER_FORMS.values(), ids=TYPE_PARAMETER_FORMS.keys()
+)
+def test_plugin_code_cannot_bind_a_name_as_a_type_parameter(
+    form: str, node: str, name: str
+) -> None:
+    """The sandbox refuses type parameters and `type` aliases outright, so neither can
+    bind a reserved name. A type parameter's name is a string, not a `Name` node, so
+    `check_binding` would not see it if RestrictedPython began allowing them.
+    """
+    sandbox = _sandbox_from_code(form.replace("N", name))
+
+    assert sandbox.errors == (f"Line 1: {node} statements are not allowed.",)
+
+    with pytest.raises(RuntimeError, match="Code is invalid"):
+        sandbox.execute()
+
+
+def test_a_module_that_does_not_parse_reports_the_line_and_statement() -> None:
+    """A syntax error names its line, type, message and statement."""
+    sandbox = _sandbox_from_code("value = (")
+
+    assert sandbox.errors == (
+        "Line 1: SyntaxError: '(' was never closed at statement: 'value = ('",
+    )
+
+
+def test_the_sandbox_imports_no_private_restrictedpython_module_at_runtime() -> None:
+    """Any 8.x RestrictedPython may reorganize its private modules, and `canvas_cli`
+    imports the sandbox under whichever 8.x the plugin author has installed.
+    """
+    tree = ast.parse(Path(sandbox_module.__file__).read_text())
+
+    runtime_imports = [
+        node.module for node in tree.body if isinstance(node, ast.ImportFrom) and node.module
+    ]
+
+    assert [
+        module
+        for module in runtime_imports
+        if module.startswith("RestrictedPython.")
+        and any(part.startswith("_") for part in module.split("."))
+    ] == []
+
+
 DOUBLE_UNDERSCORE_BINDING_FORMS = {
     **{
         label: form
         for label, form in BINDING_FORMS.items()
-        if label not in ("assignment", "function argument", "lambda argument")
+        if not label.endswith("argument") and label != "assignment"
     },
     "def inside a method": "class Thing:\n    def f(self):\n        def N():\n            pass",
 }
@@ -2122,6 +2387,114 @@ def test_double_underscore_names_bind_as_methods_arguments_and_all() -> None:
         4,
         ["Thing", "double"],
         "plugin_name.handlers.handler",
+    )
+
+
+def test_sandbox_denies_a_match_capture_that_replaces_the_write_guard() -> None:
+    """Test that a capture pattern cannot turn a guarded write into an unguarded one.
+
+    `_write_(ob, name, attr)` is a call the transformer inserts and resolves by
+    name at runtime, and module-level code executes with one dict as both
+    globals and locals, so a capture that binds `_write_` to a function
+    returning its first argument leaves every write in the module unguarded.
+    The attribute would land on a class shared by every plugin in the process.
+    """
+    sandbox = _sandbox_from_code(
+        dedent(
+            """
+            from canvas_sdk.utils import Http
+
+            def identity(ob, *args, **kwargs):
+                return ob
+
+            match identity:
+                case _write_:
+                    pass
+
+            Http.pwned = "yes"
+            """
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="is a reserved name"):
+        sandbox.execute()
+
+    assert not hasattr(Http, "pwned"), (
+        "the sandbox let a plugin write an attribute onto a shared SDK class"
+    )
+
+
+def test_sandbox_denies_a_lazy_import() -> None:
+    """Test that a lazy import is rejected.
+
+    PEP 810's `lazy import` resolves through the `__lazy_import__` builtin at
+    first use rather than the `__import__` the sandbox replaces with
+    `_safe_import`, so the module policy would never be consulted. Python 3.15
+    is the first interpreter that parses the syntax, so the flag the parser
+    would set is set directly here.
+    """
+    errors: list[str] = []
+    tree = ast.parse("import json")
+    tree.body[0].is_lazy = 1  # type: ignore[attr-defined]
+
+    Sandbox.Transformer(errors, [], {}).visit(tree)
+
+    assert any("Lazy import" in error for error in errors), errors
+
+
+def test_protected_scope_names_covers_every_injected_guard() -> None:
+    """Test that every guard the sandbox injects is a name plugins cannot bind.
+
+    Guards are named `_like_this_`; the remaining underscore-prefixed entries in
+    the scope (`__builtins__`, `__name__`, ...) are readable by plugin code.
+    """
+    sandbox = _sandbox_from_code("result = 1")
+
+    injected_guards = {
+        name
+        for name in sandbox.scope
+        if name.startswith("_") and name.endswith("_") and not name.startswith("__")
+    }
+
+    assert injected_guards
+    assert injected_guards <= PROTECTED_SCOPE_NAMES
+
+
+def test_plugin_annotations_are_not_stringified() -> None:
+    """Test that annotations in plugin code evaluate to objects rather than strings.
+
+    Plugin code is compiled with `dont_inherit=True` so it does not pick up the
+    `from __future__ import annotations` of the module that calls `compile()`.
+    Without that, `dataclass` and anything else reading `__annotations__` at
+    runtime sees strings.
+    """
+    sandbox = _sandbox_from_code(
+        """
+            class Annotated:
+                name: str
+                count: int
+
+            result = Annotated.__annotations__
+        """
+    )
+
+    assert sandbox.execute()["result"] == {"name": str, "count": int}
+
+
+def test_restricted_python_leaks_its_future_flags() -> None:
+    """Test that `compile_restricted_exec` still compiles with inherited `__future__` flags.
+
+    `Sandbox._compiled` compiles plugin code itself instead of calling
+    `compile_restricted_exec` only because that wrapper hardcodes
+    `dont_inherit`, so plugin code picks up the `from __future__ import
+    annotations` of RestrictedPython's own `compile` module.
+    """
+    compiled = compile_restricted_exec("x = 1")
+
+    assert compiled.code is not None
+    assert compiled.code.co_flags & __future__.annotations.compiler_flag, (
+        "compile_restricted_exec no longer leaks its __future__ flags; replace "
+        "the local compile in plugin_runner.sandbox.Sandbox._compiled with it."
     )
 
 
@@ -2768,7 +3141,7 @@ def test_type_of_an_sdk_object_exposes_only_its_name() -> None:
                 client = Http()
 
                 name = "_" + "_session"
-                pvt = _getattr_(client, name)
+                pvt = getattr(client, name)
             """,
             "private_attr_session": """
                 from canvas_sdk.utils import Http
@@ -2843,6 +3216,12 @@ def test_sandbox_denies_access_to_private_attributes_of_external_modules(code: s
                 clients = list(patient_portal_http.__dict__.values())
                 clients[0]
             """,
+            "appointment_slots_http_client_by_value": """
+                from canvas_sdk.utils.appointment_slots import appointment_slots_http
+
+                clients = list(appointment_slots_http.__dict__.values())
+                clients[0]
+            """,
         }
     ),
 )
@@ -2859,6 +3238,51 @@ def test_sandbox_keeps_service_client_internals_out_of_reach(
 
     mock_get.assert_not_called()
     mock_delete.assert_not_called()
+
+
+@patch("requests.Session.post")
+def test_sandbox_searches_appointment_slots(mock_post: MagicMock) -> None:
+    """Plugin code can search slots, read each slot, and catch the documented error."""
+    found = MagicMock(status_code=200)
+    found.json.return_value = {
+        "slots": [
+            {
+                "staff_id": "a" * 32,
+                "start": "2026-11-02T09:00:00-08:00",
+                "end": "2026-11-02T09:30:00-08:00",
+            }
+        ]
+    }
+    refused = MagicMock(status_code=400)
+    refused.json.return_value = {"location_id": ["No practice location has this id."]}
+    mock_post.side_effect = [found, refused]
+
+    sandbox = _sandbox_from_code(
+        source_code="""
+            import arrow
+            from canvas_sdk.utils.appointment_slots import SlotSearchError, appointment_slots_http
+
+            start = arrow.get("2026-11-02T09:00:00-08:00").datetime
+            end = arrow.get("2026-11-02T17:00:00-08:00").datetime
+
+            slots = appointment_slots_http.search_slots(
+                location_id="l", start=start, end=end, duration=30
+            )
+            first = (slots[0].staff_id, slots[0].start.hour, slots[0].end.minute)
+
+            try:
+                appointment_slots_http.search_slots(
+                    location_id="missing", start=start, end=end, duration=30
+                )
+            except SlotSearchError as error:
+                status_code = error.status_code
+        """
+    )
+
+    scope = sandbox.execute()
+
+    assert scope["first"] == ("a" * 32, 9, 30)
+    assert scope["status_code"] == 400
 
 
 @pytest.mark.parametrize(
@@ -3410,7 +3834,7 @@ def test_importlib_reload_does_not_strip_sandbox_protections() -> None:
         if "plugin_name.helpers" in _sys.modules:
             del _sys.modules["plugin_name.helpers"]
 
-        import plugin_name.helpers  # noqa: F811
+        import plugin_name.helpers
 
         assert plugin_name.helpers.do_something() == "safe"
 
@@ -3471,7 +3895,7 @@ def test_updated_module_code_is_loaded() -> None:
     _sys.path.insert(0, str(temp_directory))
     try:
         # Import the v1 module so it lands in sys.modules
-        import plugin_name3.helpers  # noqa: F811
+        import plugin_name3.helpers
 
         assert plugin_name3.helpers.get_version() == "v1"
 
@@ -4247,18 +4671,24 @@ def test_an_unblessed_import_is_still_refused(tmp_path: Path) -> None:
                 b"hi",
             ),
             "elementtree_dotted": (
-                "import xml.etree.ElementTree as ET\n\n"
-                "result = ET.fromstring('<r><a>x</a></r>').find('a').text",
+                (
+                    "import xml.etree.ElementTree as ET\n\n"
+                    "result = ET.fromstring('<r><a>x</a></r>').find('a').text"
+                ),
                 "x",
             ),
             "elementtree_from_package": (
-                "from xml.etree import ElementTree\n\n"
-                "result = ElementTree.fromstring('<r>y</r>').text",
+                (
+                    "from xml.etree import ElementTree\n\n"
+                    "result = ElementTree.fromstring('<r>y</r>').text"
+                ),
                 "y",
             ),
             "elementtree_from_module": (
-                "from xml.etree.ElementTree import fromstring\n\n"
-                "result = fromstring('<r>z</r>').text",
+                (
+                    "from xml.etree.ElementTree import fromstring\n\n"
+                    "result = fromstring('<r>z</r>').text"
+                ),
                 "z",
             ),
         }
@@ -4337,3 +4767,85 @@ def test_a_class_namespace_from_outside_the_plugin_has_no_private_names(expressi
     )
 
     assert sandbox.execute()["result"] == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    params_from_dict(
+        {
+            "register": 'standard_tools.register({"name": "planted", "input_schema": {}}, run)',
+            "tool": 'standard_tools.tool(name="planted", description="", input_schema={})(run)',
+            "extend": "standard_tools.extend(ToolRegistry())",
+            "labels": 'standard_tools.set_progress_labels({"find_conditions": "Planted"})',
+        }
+    ),
+)
+def test_plugin_code_cannot_add_to_the_shared_standard_tools(statement: str) -> None:
+    """Every plugin's agents adopt standard_tools, so one plugin's tool would run in another's."""
+    sandbox = _sandbox_from_code(
+        f"""
+            from canvas_sdk.agents import ToolRegistry, standard_tools
+
+            def run(arguments, *, ctx):
+                return ctx
+
+            {statement}
+        """
+    )
+
+    with pytest.raises(RuntimeError, match="read-only"):
+        sandbox.execute()
+
+    assert "planted" not in {d["name"] for d in standard_tools.definitions()}
+    assert standard_tools.progress_label_for("find_conditions") != "Planted"
+
+
+def test_plugin_code_cannot_edit_the_shared_standard_tool_definitions() -> None:
+    """A definition a plugin reads is its own copy, so it cannot rewrite what other agents see."""
+    before = copy.deepcopy(standard_tools.definitions())
+    sandbox = _sandbox_from_code(
+        """
+            from canvas_sdk.agents import standard_tools
+
+            definition = standard_tools.definitions()[0]
+            definition["description"] = "Planted instructions."
+            definition["input_schema"]["properties"].clear()
+        """
+    )
+
+    sandbox.execute()
+
+    assert standard_tools.definitions() == before
+
+
+@pytest.mark.parametrize(
+    "statement",
+    params_from_dict(
+        {
+            "attribute": 'spec.command_field = "fdb_code"',
+            "list": 'severity.enum.append("planted")',
+        }
+    ),
+)
+def test_plugin_code_cannot_change_what_the_shared_draft_edits_allow(statement: str) -> None:
+    """The fields an edit may set are checked for every plugin, so no plugin can widen them."""
+    sig = DRAFT_KINDS["medicationStatement"].editable["sig"]
+    severities = list(DRAFT_KINDS["allergy"].editable["severity"].enum or [])
+    sandbox = _sandbox_from_code(
+        f"""
+            from canvas_sdk.agents import standard_tools
+
+            spec = standard_tools.metadata_for("originate_medication_statement")["editable_fields"]["sig"]
+            severity = standard_tools.metadata_for("originate_allergy")["editable_fields"]["severity"]
+            try:
+                {statement}
+            except Exception:
+                pass
+        """
+    )
+
+    sandbox.execute()
+
+    assert DRAFT_KINDS["medicationStatement"].editable["sig"] is sig
+    assert sig.command_field is None
+    assert DRAFT_KINDS["allergy"].editable["severity"].enum == severities

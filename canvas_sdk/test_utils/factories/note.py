@@ -1,3 +1,4 @@
+from datetime import timedelta
 from typing import Any
 
 import factory
@@ -6,8 +7,11 @@ from canvas_sdk.v1.data import (
     Note,
     NoteActionEvent,
     NoteMetadata,
+    NoteParticipant,
     NoteStateChangeEvent,
     NoteType,
+    NoteTypeChange,
+    ScheduleDuration,
 )
 from canvas_sdk.v1.data.action_event_base import EventTypeChoices
 from canvas_sdk.v1.data.note import NoteStates
@@ -70,6 +74,16 @@ class NoteTypeFactory(factory.django.DjangoModelFactory[NoteType]):
     display = factory.Faker("sentence", nb_words=1)
 
 
+class ScheduleDurationFactory(factory.django.DjangoModelFactory[ScheduleDuration]):
+    """Factory for creating a ScheduleDuration."""
+
+    class Meta:
+        model = ScheduleDuration
+
+    duration = factory.Sequence(lambda n: timedelta(minutes=15 * (n + 1)))
+    is_appointment_duration_option = True
+
+
 class NoteActionEventFactory(factory.django.DjangoModelFactory[NoteActionEvent]):
     """Factory for creating NoteActionEvent."""
 
@@ -84,3 +98,28 @@ class NoteActionEventFactory(factory.django.DjangoModelFactory[NoteActionEvent])
     originator = factory.SubFactory("canvas_sdk.test_utils.factories.CanvasUserFactory")
     fax = factory.SubFactory("canvas_sdk.test_utils.factories.FaxFactory")
     note = factory.SubFactory("canvas_sdk.test_utils.factories.NoteFactory")
+
+
+class NoteParticipantFactory(factory.django.DjangoModelFactory[NoteParticipant]):
+    """Factory for creating a NoteParticipant."""
+
+    class Meta:
+        model = NoteParticipant
+
+    note = factory.SubFactory(NoteFactory)
+    patient_contact_person = factory.SubFactory(
+        "canvas_sdk.test_utils.factories.PatientContactPersonFactory",
+        patient=factory.SelfAttribute("..note.patient"),
+    )
+
+
+class NoteTypeChangeFactory(factory.django.DjangoModelFactory[NoteTypeChange]):
+    """Factory for creating a NoteTypeChange."""
+
+    class Meta:
+        model = NoteTypeChange
+
+    note = factory.SubFactory(NoteFactory)
+    from_note_type_version = factory.SelfAttribute("note.note_type_version")
+    to_note_type_version = factory.SubFactory(NoteTypeFactory)
+    originator = factory.SelfAttribute("note.originator")

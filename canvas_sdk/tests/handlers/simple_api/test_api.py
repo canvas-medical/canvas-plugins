@@ -1,3 +1,4 @@
+import datetime
 import json
 import re
 from base64 import b64decode, b64encode
@@ -10,6 +11,8 @@ from uuid import uuid4
 
 import pytest
 from _pytest.fixtures import SubRequest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from canvas_sdk.effects.simple_api import (
     Effect,
@@ -44,12 +47,14 @@ from canvas_sdk.handlers.simple_api.security import (
     PortalAccessLevel,
     SessionCredentials,
     StaffSessionAuthMixin,
+    admits_portal_access,
 )
 from canvas_sdk.handlers.simple_api.tools import (
     CaseInsensitiveMultiDict,
     MultiDict,
     separate_headers,
 )
+from canvas_sdk.test_utils.factories import PatientFactory, PortalAccessGrantFactory
 from plugin_runner.exceptions import PluginError
 
 REQUEST_METHODS = ["GET", "POST", "PUT", "DELETE", "PATCH"]
@@ -79,13 +84,9 @@ class NoAuthMixin:
 class RouteNoAuth(NoAuthMixin, SimpleAPIRoute):
     """Route class that bypasses authentication."""
 
-    pass
-
 
 class APINoAuth(NoAuthMixin, SimpleAPI):
     """API class that bypasses authentication."""
-
-    pass
 
 
 def make_event(
@@ -577,7 +578,7 @@ def test_request_lifecycle() -> None:
                 Effect(type=EffectType.CREATE_TASK, payload="create task"),
             ],
         ),
-        (lambda: [], []),
+        (list, []),
         (
             lambda: [Response(), Response()],
             [Response(status_code=HTTPStatus.INTERNAL_SERVER_ERROR).apply()],
@@ -658,10 +659,12 @@ def test_response(response: Callable, expected_effects: Sequence[Effect]) -> Non
                 headers=HEADERS,
                 content_type="application/pdf",
             ),
-            '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
-            '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
-            '"accept-encoding": "gzip", "Content-Type": "application/pdf"}, '
-            '"body": "JVBERi0xLjQKJdPr6eE=", "status_code": 202}',
+            (
+                '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
+                '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
+                '"accept-encoding": "gzip", "Content-Type": "application/pdf"}, '
+                '"body": "JVBERi0xLjQKJdPr6eE=", "status_code": 202}'
+            ),
         ),
         (
             JSONResponse(
@@ -669,32 +672,40 @@ def test_response(response: Callable, expected_effects: Sequence[Effect]) -> Non
                 status_code=HTTPStatus.ACCEPTED,
                 headers=HEADERS,
             ),
-            '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
-            '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
-            '"accept-encoding": "gzip", "Content-Type": "application/json"},'
-            ' "body": "eyJtZXNzYWdlIjogIkpTT04gcmVzcG9uc2UifQ==", "status_code": 202}',
+            (
+                '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
+                '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
+                '"accept-encoding": "gzip", "Content-Type": "application/json"},'
+                ' "body": "eyJtZXNzYWdlIjogIkpTT04gcmVzcG9uc2UifQ==", "status_code": 202}'
+            ),
         ),
         (
             PlainTextResponse(
                 content="plain text response", status_code=HTTPStatus.ACCEPTED, headers=HEADERS
             ),
-            '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
-            '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
-            '"accept-encoding": "gzip", "Content-Type": "text/plain"}, '
-            '"body": "cGxhaW4gdGV4dCByZXNwb25zZQ==", "status_code": 202}',
+            (
+                '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
+                '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
+                '"accept-encoding": "gzip", "Content-Type": "text/plain"}, '
+                '"body": "cGxhaW4gdGV4dCByZXNwb25zZQ==", "status_code": 202}'
+            ),
         ),
         (
             HTMLResponse(content="<html></html>", status_code=HTTPStatus.ACCEPTED, headers=HEADERS),
-            '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
-            '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
-            '"accept-encoding": "gzip", "Content-Type": "text/html"}, '
-            '"body": "PGh0bWw+PC9odG1sPg==", "status_code": 202}',
+            (
+                '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
+                '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
+                '"accept-encoding": "gzip", "Content-Type": "text/html"}, '
+                '"body": "PGh0bWw+PC9odG1sPg==", "status_code": 202}'
+            ),
         ),
         (
             Response(status_code=HTTPStatus.NO_CONTENT, headers=HEADERS),
-            '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
-            '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
-            '"accept-encoding": "gzip"}, "body": "", "status_code": 204}',
+            (
+                '{"headers": {"canvas-plugins-test-header-1": "test header 1", '
+                '"canvas-plugins-test-header-2": "test header 2a, test header 2b", '
+                '"accept-encoding": "gzip"}, "body": "", "status_code": 204}'
+            ),
         ),
     ],
     ids=["binary", "JSON", "plain text", "HTML", "no content"],
@@ -1184,10 +1195,14 @@ def create_task() -> list[Response | Effect]:
     return [Effect(type=EffectType.CREATE_TASK, payload="create task")]
 
 
-def acting_headers(acting_user_id: str, **levels: str) -> dict[str, str]:
+def acting_headers(
+    acting_user_id: str,
+    patient_id: str = "abc123",
+    **levels: str,
+) -> dict[str, str]:
     """Session headers for another login acting on a patient's chart, with its access by area."""
     return {
-        **session_headers("abc123", "Patient"),
+        **session_headers(patient_id, "Patient"),
         "canvas-logged-in-acting-user-id": acting_user_id,
         **{f"canvas-logged-in-access-{area}": level for area, level in levels.items()},
     }
@@ -1234,6 +1249,7 @@ def test_a_login_acting_on_a_patients_chart_is_refused_by_default(
         (acting_headers("42", billing="view"), NO_PORTAL_ACCESS),
         (acting_headers("42"), NO_PORTAL_ACCESS),
         (acting_headers("42", billing="unknown"), NO_PORTAL_ACCESS),
+        (acting_headers("parent", billing="act"), NO_PORTAL_ACCESS),
         (session_headers("abc123", "Staff"), UNAUTHORIZED),
     ],
     ids=[
@@ -1242,6 +1258,7 @@ def test_a_login_acting_on_a_patients_chart_is_refused_by_default(
         "acting with view",
         "acting without a level",
         "acting with an unknown level",
+        "acting without a dbid",
         "staff",
     ],
 )
@@ -1373,12 +1390,158 @@ def test_portal_access_counts_a_missing_or_unknown_level_as_none() -> None:
         assert not access.allows(area, PortalAccessLevel.VIEW)
 
 
+@pytest.mark.parametrize(
+    argnames="acting_user_id",
+    argvalues=["parent", "4.2", "²", "４２"],
+    ids=["a name", "a decimal", "a superscript digit", "fullwidth digits"],
+)
+def test_an_acting_login_named_by_anything_but_digits_may_do_nothing(acting_user_id: str) -> None:
+    """A login acting on a patient's chart that Canvas names by anything but digits has no
+    acting_user_id, access, actor or grant, and is refused even where no access is required.
+    """
+    access = portal_access(acting_headers(acting_user_id, **FULL_ACCESS))
+
+    assert access.acting_user_id is None
+    assert access.is_acting
+    assert not any(access.allows(area, PortalAccessLevel.VIEW) for area in PortalAccess.AREAS)
+    assert access.actor is None
+    assert access.grant is None
+    assert not admits_portal_access(access, {})
+
+
 def test_portal_access_on_a_patients_own_chart() -> None:
     """With no other login acting, the patient may do everything on their own chart."""
     access = portal_access(session_headers("abc123", "Patient"))
 
     assert access.acting_user_id is None
     assert all(access.allows(area, PortalAccessLevel.ACT) for area in PortalAccess.AREAS)
+
+
+@pytest.mark.django_db
+def test_a_portal_page_reads_the_representative_the_child_and_their_grant() -> None:
+    """A route serving a representative gets them as the actor, the child as the patient, and the
+    grant that gives them the child's chart.
+    """
+    child = PatientFactory.create()
+    grant = PortalAccessGrantFactory.create(patient=child, clinical="none", billing="view")
+
+    class Page(PatientSessionAuthMixin, SimpleAPIRoute):  # type: ignore[misc]
+        PATH = "/page"
+        PORTAL_ACCESS = {}
+
+        def get(self) -> list[Response | Effect]:
+            access = self.request.portal_access
+            assert access.actor and access.patient and access.grant
+            return [
+                JSONResponse(
+                    {
+                        "actor": access.actor.dbid,
+                        "patient": access.patient.id,
+                        "grant": {area: getattr(access.grant, area) for area in PortalAccess.AREAS},
+                    },
+                    status_code=HTTPStatus.OK,
+                )
+            ]
+
+    levels = {area: getattr(grant, area) for area in PortalAccess.AREAS}
+    headers = acting_headers(str(grant.user.dbid), patient_id=child.id, **levels)
+    effects = handle_request(Page, method="GET", path="/page", headers=headers)
+
+    assert json_response_body(effects) == {
+        "actor": grant.user.dbid,
+        "patient": child.id,
+        "grant": {"appointments": "act", "messaging": "act", "clinical": "none", "billing": "view"},
+    }
+
+
+@pytest.mark.django_db
+def test_on_a_patients_own_chart_the_patient_is_the_actor() -> None:
+    """On their own chart, the patient's own login is the actor, and no grant is involved."""
+    patient = PatientFactory.create()
+
+    access = portal_access(session_headers(patient.id, "Patient"))
+
+    with CaptureQueriesContext(connection) as ctx:
+        assert access.patient == patient
+        assert access.actor == patient.user
+        assert access.grant is None
+    assert not access.is_acting
+    assert len(ctx.captured_queries) == 1
+
+
+@pytest.mark.django_db
+def test_a_parent_who_is_a_patient_acts_on_their_childs_chart_with_their_own_login() -> None:
+    """A parent with a chart of their own is the actor on a child's chart, with that child's grant."""
+    parent = PatientFactory.create()
+    PortalAccessGrantFactory.create(user=parent.user, patient=PatientFactory.create())
+    child = PatientFactory.create()
+    grant = PortalAccessGrantFactory.create(user=parent.user, patient=child)
+
+    access = portal_access(acting_headers(str(grant.user.dbid), patient_id=child.id))
+
+    assert access.patient == child
+    assert access.actor == parent.user
+    assert access.grant == grant
+
+
+@pytest.mark.django_db
+def test_another_logins_actor_comes_with_its_grant() -> None:
+    """With another login acting, one query reads the chart and one the grant with its login."""
+    grant = PortalAccessGrantFactory.create()
+    access = portal_access(acting_headers(str(grant.user.dbid), patient_id=grant.patient.id))
+
+    with CaptureQueriesContext(connection) as ctx:
+        assert (access.patient, access.actor, access.grant) == (grant.patient, grant.user, grant)
+        assert access.grant and access.grant.patient is access.patient
+    assert len(ctx.captured_queries) == 2
+
+
+@pytest.mark.django_db
+def test_a_revoked_grant_is_not_the_one_that_gives_the_chart() -> None:
+    """Once revoked, a grant is history: the session's grant is one given since, if any. Its login
+    is still the actor.
+    """
+    child = PatientFactory.create()
+    revoked = PortalAccessGrantFactory.create(
+        patient=child, revoked_at=datetime.datetime.now(datetime.UTC)
+    )
+    headers = acting_headers(str(revoked.user.dbid), patient_id=child.id)
+
+    access = portal_access(headers)
+    assert access.grant is None
+    assert access.actor == revoked.user
+
+    given_again = PortalAccessGrantFactory.create(patient=child, user=revoked.user)
+
+    assert portal_access(headers).grant == given_again
+
+
+@pytest.mark.django_db
+def test_a_flagged_grant_no_longer_gives_the_chart() -> None:
+    """Once the login says it doesn't know the patient, its grant no longer gives the chart."""
+    grant = PortalAccessGrantFactory.create()
+    headers = acting_headers(str(grant.user.dbid), patient_id=grant.patient.id)
+
+    assert portal_access(headers).grant == grant
+
+    grant.flagged_at = datetime.datetime.now(datetime.UTC)
+    grant.save()
+
+    assert portal_access(headers).grant is None
+
+
+@pytest.mark.django_db
+def test_a_grant_on_a_deactivated_patient_no_longer_gives_the_chart() -> None:
+    """Once the patient is deactivated, a grant to their chart no longer gives it."""
+    grant = PortalAccessGrantFactory.create()
+    headers = acting_headers(str(grant.user.dbid), patient_id=grant.patient.id)
+
+    assert portal_access(headers).grant == grant
+
+    grant.patient.active = False
+    grant.patient.save()
+
+    assert portal_access(headers).grant is None
 
 
 @pytest.mark.parametrize(
@@ -1398,6 +1561,9 @@ def test_portal_access_without_a_patient_session(headers: Mapping[str, str]) -> 
 
     assert access.acting_user_id is None
     assert not any(access.allows(area, PortalAccessLevel.VIEW) for area in PortalAccess.AREAS)
+    assert access.patient is None
+    assert access.actor is None
+    assert access.grant is None
 
 
 def test_portal_access_levels_compare_by_how_much_they_allow() -> None:

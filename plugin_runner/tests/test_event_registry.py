@@ -49,6 +49,24 @@ def test_rebuilding_excludes_event_types_without_handlers(stamp_path: Path) -> N
     assert registry.snapshot().event_types == frozenset({"PATIENT_CREATED"})
 
 
+def test_rebuilding_publishes_plugin_names_per_event_type(stamp_path: Path) -> None:
+    """Each handled event type maps to the plugins whose handlers respond to it, once per plugin."""
+    registry = EventRegistry(stamp_path.as_posix())
+    event_handler_map = {
+        "STAFF_CREATED": ["first:handlers:One", "first:handlers:Two", "second:handlers:Three"],
+        "STAFF_UPDATED": ["second:handlers:Three"],
+        "PATIENT_CREATED": [],
+    }
+
+    with registry.rebuilding(event_handler_map):
+        pass
+
+    assert registry.snapshot().plugin_names == {
+        "STAFF_CREATED": frozenset({"first", "second"}),
+        "STAFF_UPDATED": frozenset({"second"}),
+    }
+
+
 def test_stamp_is_not_ready_while_rebuilding(stamp_path: Path) -> None:
     """home-app sees not-ready for the whole rebuild, before any route changes."""
     registry = EventRegistry(stamp_path.as_posix())

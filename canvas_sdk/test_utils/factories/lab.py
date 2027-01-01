@@ -8,16 +8,23 @@ from canvas_sdk.v1.data import (
     LabOrderActionEvent,
     LabOrderReason,
     LabOrderReasonCondition,
+    LabOrderSpecimen,
     LabPartner,
     LabPartnerTest,
     LabPartnerTestQuestion,
     LabPartnerTestQuestionChoice,
     LabReport,
+    LabReportProducer,
     LabReportRemark,
     LabReview,
     LabTest,
+    LabTestAOE,
     LabValue,
     LabValueCoding,
+    LabValuePerformer,
+    PracticeLocationLabAccountNumber,
+    StaffLabAccountNumber,
+    StaffLabAccountNumberStaff,
 )
 from canvas_sdk.v1.data.action_event_base import EventTypeChoices
 from canvas_sdk.v1.data.common import (
@@ -25,7 +32,7 @@ from canvas_sdk.v1.data.common import (
     ReviewPatientCommunicationMethod,
     ReviewStatus,
 )
-from canvas_sdk.v1.data.lab import TransmissionType
+from canvas_sdk.v1.data.lab import LabTestAOEAnswerType, TransmissionType
 
 
 class LabReportFactory(factory.django.DjangoModelFactory[LabReport]):
@@ -160,7 +167,7 @@ class LabOrderReasonConditionFactory(factory.django.DjangoModelFactory[LabOrderR
         model = LabOrderReasonCondition
 
     reason = factory.SubFactory(LabOrderReasonFactory)
-    condition = None  # Optional field - would need a ConditionFactory
+    condition = None
 
 
 class LabTestFactory(factory.django.DjangoModelFactory[LabTest]):
@@ -193,6 +200,44 @@ class LabPartnerFactory(factory.django.DjangoModelFactory[LabPartner]):
     electronic_ordering_enabled = True
     keywords = factory.Faker("words", nb=5)
     default_lab_account_number = factory.Faker("bothify", text="LAB-######")
+
+
+class PracticeLocationLabAccountNumberFactory(
+    factory.django.DjangoModelFactory[PracticeLocationLabAccountNumber],
+):
+    """Factory for creating a PracticeLocationLabAccountNumber."""
+
+    class Meta:
+        model = PracticeLocationLabAccountNumber
+
+    lab_partner = factory.SubFactory(LabPartnerFactory)
+    practice_location = factory.SubFactory(
+        "canvas_sdk.test_utils.factories.PracticeLocationFactory"
+    )
+    account_number = factory.Faker("bothify", text="ACCT-######")
+
+
+class StaffLabAccountNumberFactory(factory.django.DjangoModelFactory[StaffLabAccountNumber]):
+    """Factory for creating a StaffLabAccountNumber."""
+
+    class Meta:
+        model = StaffLabAccountNumber
+
+    practice_location_lab_account = factory.SubFactory(PracticeLocationLabAccountNumberFactory)
+    account_number = factory.Faker("bothify", text="STAFF-######")
+    use_for_all_staff_at_location = True
+
+
+class StaffLabAccountNumberStaffFactory(
+    factory.django.DjangoModelFactory[StaffLabAccountNumberStaff],
+):
+    """Factory for linking a StaffLabAccountNumber to a Staff."""
+
+    class Meta:
+        model = StaffLabAccountNumberStaff
+
+    staff_lab_account_number = factory.SubFactory(StaffLabAccountNumberFactory)
+    staff = factory.SubFactory("canvas_sdk.test_utils.factories.StaffFactory")
 
 
 class LabPartnerTestFactory(factory.django.DjangoModelFactory[LabPartnerTest]):
@@ -248,3 +293,46 @@ class LabOrderActionEventFactory(factory.django.DjangoModelFactory[LabOrderActio
     originator = factory.SubFactory("canvas_sdk.test_utils.factories.CanvasUserFactory")
     fax = factory.SubFactory("canvas_sdk.test_utils.factories.FaxFactory")
     lab_order = factory.SubFactory("canvas_sdk.test_utils.factories.LabOrderFactory")
+
+
+class LabValuePerformerFactory(factory.django.DjangoModelFactory[LabValuePerformer]):
+    """Factory for creating a LabValuePerformer."""
+
+    class Meta:
+        model = LabValuePerformer
+
+    name = factory.Faker("company")
+
+
+class LabOrderSpecimenFactory(factory.django.DjangoModelFactory[LabOrderSpecimen]):
+    """Factory for creating a LabOrderSpecimen."""
+
+    class Meta:
+        model = LabOrderSpecimen
+
+    order = factory.SubFactory(LabOrderFactory)
+    originator = factory.SubFactory("canvas_sdk.test_utils.factories.CanvasUserFactory")
+    specimen_type = "Blood"
+
+
+class LabReportProducerFactory(factory.django.DjangoModelFactory[LabReportProducer]):
+    """Factory for creating a LabReportProducer."""
+
+    class Meta:
+        model = LabReportProducer
+
+    report = factory.SubFactory(LabReportFactory)
+    unstructured_name = factory.Faker("company")
+    unstructured_address = factory.Faker("address")
+
+
+class LabTestAOEFactory(factory.django.DjangoModelFactory[LabTestAOE]):
+    """Factory for creating a LabTestAOE."""
+
+    class Meta:
+        model = LabTestAOE
+
+    test = factory.SubFactory(LabTestFactory)
+    code = factory.Faker("bothify", text="AOE###")
+    aoe_type = LabTestAOEAnswerType.STRING
+    text_value = factory.Faker("word")

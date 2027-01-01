@@ -1,4 +1,114 @@
 {
+  "canvas_sdk.agents": [
+    "AgentPlugin",
+    "AgentRunResult",
+    "AgentState",
+    "Capability",
+    "DEFAULT_HISTORY_CHARS",
+    "EffectField",
+    "Effort",
+    "FilterSpec",
+    "GatewayClient",
+    "GatewayError",
+    "LLMGateway",
+    "LLMGatewayConfigurationError",
+    "ModelCallLimitReached",
+    "RunRequester",
+    "RunSubject",
+    "SPEAKER_ROLES",
+    "SpeakerRole",
+    "SpeakerRoles",
+    "StructuredVisitNote",
+    "SubAgentSpec",
+    "ToolCall",
+    "ToolLoopResult",
+    "ToolNotAllowed",
+    "ToolRegistry",
+    "VisitProblem",
+    "VisitVital",
+    "find_open_note",
+    "find_open_note_uuid_from_ctx",
+    "identify_speaker_roles",
+    "require_patient_id",
+    "run_subagent",
+    "run_subagents",
+    "run_tool_loop",
+    "standard_tools",
+    "structure_note_from_transcript",
+    "window_messages"
+  ],
+  "canvas_sdk.agents.base": [
+    "AgentPlugin"
+  ],
+  "canvas_sdk.agents.capabilities": [
+    "Capability"
+  ],
+  "canvas_sdk.agents.citations": [
+    "CITATION_GUIDANCE",
+    "Citation",
+    "Sources",
+    "cite"
+  ],
+  "canvas_sdk.agents.gateway": [
+    "GatewayClient",
+    "GatewayError",
+    "GatewayStream",
+    "LLMGateway",
+    "LLMGatewayConfigurationError",
+    "ModelCallLimitReached"
+  ],
+  "canvas_sdk.agents.history": [
+    "DEFAULT_HISTORY_CHARS",
+    "window_messages"
+  ],
+  "canvas_sdk.agents.note_helpers": [
+    "OPEN_NOTE_STATES",
+    "find_open_note",
+    "find_open_note_uuid_from_ctx"
+  ],
+  "canvas_sdk.agents.result": [
+    "AgentRunResult"
+  ],
+  "canvas_sdk.agents.speaker_tools": [
+    "SPEAKER_ROLES",
+    "SpeakerRole",
+    "SpeakerRoles",
+    "identify_speaker_roles"
+  ],
+  "canvas_sdk.agents.standard_tools": [
+    "standard_tools"
+  ],
+  "canvas_sdk.agents.state": [
+    "AgentState"
+  ],
+  "canvas_sdk.agents.subagent": [
+    "SubAgentSpec",
+    "run_subagent",
+    "run_subagents"
+  ],
+  "canvas_sdk.agents.subject": [
+    "RunRequester",
+    "RunSubject"
+  ],
+  "canvas_sdk.agents.tool_loop": [
+    "Effort",
+    "ToolLoopResult",
+    "run_tool_loop"
+  ],
+  "canvas_sdk.agents.tool_registry": [
+    "DEFAULT_TOOL_RESULT_CHARS",
+    "EffectField",
+    "FilterSpec",
+    "MAX_TOOL_RESULT_CHARS",
+    "ToolNotAllowed",
+    "ToolRegistry"
+  ],
+  "canvas_sdk.agents.transcript_tools": [
+    "StructuredVisitNote",
+    "VisitProblem",
+    "VisitVital",
+    "structure_note_from_transcript"
+  ],
   "canvas_sdk.caching.client": [
     "get_cache"
   ],
@@ -204,10 +314,12 @@
     "AddConditionCommand",
     "AdjustPrescriptionCommand",
     "AllergyCommand",
+    "ApproveRefillCommand",
     "AssessCommand",
     "ChartSectionReviewCommand",
     "CloseGoalCommand",
     "CustomCommand",
+    "DenyRefillCommand",
     "DiagnoseCommand",
     "FamilyHistoryCommand",
     "FollowUpCommand",
@@ -370,6 +482,10 @@
   "canvas_sdk.commands.commands.refill": [
     "RefillCommand"
   ],
+  "canvas_sdk.commands.commands.refill_response": [
+    "ApproveRefillCommand",
+    "DenyRefillCommand"
+  ],
   "canvas_sdk.commands.commands.remove_allergy": [
     "RemoveAllergyCommand"
   ],
@@ -423,6 +539,8 @@
     "VitalsCommand"
   ],
   "canvas_sdk.commands.constants": [
+    "ApproximateDate",
+    "CategoryDomain",
     "ClinicalQuantity",
     "CodeSystems",
     "Coding",
@@ -440,6 +558,10 @@
   "canvas_sdk.effects.action_button": [
     "ReloadNoteActionButtonsEffect",
     "ReloadPatientActionButtonsEffect"
+  ],
+  "canvas_sdk.effects.agent": [
+    "DecideAgentProposal",
+    "RunAgentEffect"
   ],
   "canvas_sdk.effects.application_notification_badge": [
     "ApplicationNotificationBadge"
@@ -505,6 +627,9 @@
     "Event",
     "EventRecurrence"
   ],
+  "canvas_sdk.effects.care_team": [
+    "CareTeamEffect"
+  ],
   "canvas_sdk.effects.ccda": [
     "CreateCCDA",
     "DocumentType"
@@ -568,6 +693,16 @@
     "CommandMetadataCreateFormEffect",
     "FormField",
     "InputType"
+  ],
+  "canvas_sdk.effects.communications": [
+    "SendPatientEmail",
+    "SendPatientNotification",
+    "SendPatientText"
+  ],
+  "canvas_sdk.effects.communications.patient_messages": [
+    "SendPatientEmail",
+    "SendPatientNotification",
+    "SendPatientText"
   ],
   "canvas_sdk.effects.compound_medications": [
     "CompoundMedication"
@@ -828,6 +963,9 @@
   "canvas_sdk.effects.patient_portal.form_result": [
     "FormResult"
   ],
+  "canvas_sdk.effects.patient_portal.login_email": [
+    "LoginEmailContent"
+  ],
   "canvas_sdk.effects.patient_portal.theme": [
     "PatientPortalTheme"
   ],
@@ -842,15 +980,25 @@
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod",
-    "PostClaimPayment"
+    "PostClaimPayment",
+    "RefundCardPayment",
+    "RefundReason",
+    "ShareReceiptToPortal"
   ],
   "canvas_sdk.effects.payment.base": [
     "ClaimAllocation",
     "LineItemTransaction",
     "PaymentMethod"
   ],
+  "canvas_sdk.effects.payment.card_refund": [
+    "RefundCardPayment",
+    "RefundReason"
+  ],
   "canvas_sdk.effects.payment.post_claim_payment": [
     "PostClaimPayment"
+  ],
+  "canvas_sdk.effects.payment.share_receipt_to_portal": [
+    "ShareReceiptToPortal"
   ],
   "canvas_sdk.effects.payment.stored_card_charge": [
     "ChargeStoredCard"
@@ -887,6 +1035,9 @@
   ],
   "canvas_sdk.effects.redirect": [
     "RedirectEffect"
+  ],
+  "canvas_sdk.effects.refill_request": [
+    "UpdateRefillRequest"
   ],
   "canvas_sdk.effects.send_contact_verification": [
     "SendContactVerificationEffect"
@@ -1148,6 +1299,11 @@
     "batch_post",
     "batch_put"
   ],
+  "canvas_sdk.utils.appointment_slots": [
+    "Slot",
+    "SlotSearchError",
+    "appointment_slots_http"
+  ],
   "canvas_sdk.utils.db": [
     "thread_cleanup"
   ],
@@ -1177,30 +1333,52 @@
     "get_current_plugin"
   ],
   "canvas_sdk.v1.data": [
+    "AgentRun",
+    "AgentRunProposal",
+    "AgentRunProposalStatus",
+    "AgentRunStatus",
+    "AgentRunSubject",
+    "AgentRunToolCall",
     "AllergyIntolerance",
     "AllergyIntoleranceCoding",
+    "AllergyIntoleranceReaction",
     "Application",
     "Appointment",
     "AppointmentExternalIdentifier",
     "AppointmentLabel",
     "AppointmentMetadata",
+    "AppointmentReminder",
+    "AppointmentScheduledTogether",
     "AssessCodingGapEvent",
     "Assessment",
     "AttributeHub",
+    "AuthGroup",
+    "Authorization",
+    "AuthorizationDiagnosisCode",
     "BannerAlert",
     "BannerAlertIntent",
     "BannerAlertStatus",
     "BasePosting",
     "BaseRemittanceAdvice",
+    "BaseRemittanceAdviceClaim",
     "BillingLineItem",
     "BillingLineItemModifier",
     "BulkPatientPosting",
     "BusinessLine",
+    "BusinessLineSetting",
     "Calendar",
+    "Campaign",
     "CancelPrescription",
     "CancelPrescriptionResponse",
     "CancelPrescriptionStatus",
     "CanvasUser",
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
+    "CarePlan",
+    "CarePlanCoding",
+    "CarePlanIntent",
+    "CarePlanStatus",
     "CareTeamMembership",
     "CareTeamRole",
     "ChangeMedication",
@@ -1208,9 +1386,12 @@
     "ChartSectionReview",
     "ChartSectionReviewSection",
     "Claim",
+    "ClaimAssigneeEvent",
     "ClaimBannerAlert",
     "ClaimComment",
     "ClaimCoverage",
+    "ClaimCoverageEvent",
+    "ClaimCoverageEventType",
     "ClaimDiagnosisCode",
     "ClaimLabel",
     "ClaimLineItem",
@@ -1220,20 +1401,34 @@
     "ClaimPatient",
     "ClaimProvider",
     "ClaimQueue",
+    "ClaimResponse",
+    "ClaimResponseDetail",
+    "ClaimResponseStatus",
+    "ClaimSnoozeEvent",
+    "ClaimSnoozeState",
+    "ClaimStateChangeEvent",
     "ClaimSubmission",
     "ClaimSupervisingProvider",
     "Clipboard",
+    "CollectionStatus",
+    "CollectionStatusHistory",
     "Command",
+    "CommandEditedBy",
     "CommandMetadata",
     "CommandTypeSetting",
     "CompoundMedication",
     "Condition",
+    "ConditionCategoryCoding",
     "ConditionCoding",
+    "ConsolidatedImmunization",
+    "ConsolidatedImmunizationCoding",
     "ContactCategory",
     "ContentType",
     "Coverage",
     "CoveragePosting",
     "CreateCodingGapEvent",
+    "CreditCardCharge",
+    "CreditCardChargeState",
     "CurrentNoteStateEvent",
     "CustomAttribute",
     "CustomAttributeAwareManager",
@@ -1242,14 +1437,23 @@
     "DeferCodingGapEvent",
     "DetectedIssue",
     "DetectedIssueEvidence",
+    "DetectedIssueMitigation",
     "Device",
+    "DeviceCoding",
     "DiagnosticReport",
+    "DiagnosticReportCategoryCoding",
+    "DiagnosticReportCodeCoding",
     "DiagnosticReportStatus",
     "DiagnosticView",
+    "DiagnosticViewElement",
+    "DiagnosticViewElementCodingSystem",
+    "DiagnosticViewElementDataType",
     "Discount",
     "DmeOrder",
+    "DmeOrderActionEvent",
     "DmeProduct",
     "DmeProductCodeSystem",
+    "DocumentAnnotation",
     "DocumentCoding",
     "DocumentHistoryEvent",
     "DocumentHistoryEventType",
@@ -1258,7 +1462,9 @@
     "DocumentReferenceCoding",
     "DocumentReferenceStatus",
     "DocumentReviewDelegation",
+    "DocumentType",
     "EducationalMaterial",
+    "ElectronicRemittanceAdvice",
     "EligibilityRequest",
     "EligibilityResponse",
     "EligibilityResponseStatus",
@@ -1283,8 +1489,10 @@
     "GoogleCalendarConnection",
     "Group",
     "HistoryOfPresentIllness",
+    "ImagingCoding",
     "ImagingOrder",
     "ImagingOrderActionEvent",
+    "ImagingOrderAssessment",
     "ImagingReport",
     "ImagingReportCoding",
     "ImagingReportTemplate",
@@ -1296,6 +1504,8 @@
     "ImmunizationCoding",
     "ImmunizationStatement",
     "ImmunizationStatementCoding",
+    "InpatientFacility",
+    "InpatientStay",
     "InstallmentPlan",
     "Instruction",
     "InstructionCoding",
@@ -1304,19 +1514,25 @@
     "IntegrationTaskChannel",
     "IntegrationTaskReview",
     "IntegrationTaskStatus",
+    "Intervention",
+    "InterventionPatient",
     "Interview",
     "InterviewQuestionResponse",
     "InterviewQuestionnaireMap",
+    "InterviewSkippedQuestion",
     "Invoice",
+    "InvoiceClaim",
     "LabOrder",
     "LabOrderActionEvent",
     "LabOrderReason",
     "LabOrderReasonCondition",
+    "LabOrderSpecimen",
     "LabPartner",
     "LabPartnerTest",
     "LabPartnerTestQuestion",
     "LabPartnerTestQuestionChoice",
     "LabReport",
+    "LabReportProducer",
     "LabReportRemark",
     "LabReportTemplate",
     "LabReportTemplateField",
@@ -1324,14 +1540,22 @@
     "LabReportTemplateQuerySet",
     "LabReview",
     "LabTest",
+    "LabTestAOE",
     "LabValue",
     "LabValueCoding",
+    "LabValuePerformer",
     "Language",
     "Letter",
     "LetterActionEvent",
+    "LetterDocument",
+    "LetterLanguageTemplate",
+    "LetterTemplate",
+    "LetterTemplateType",
+    "LineItemAllowed",
     "LineItemTransfer",
     "MAX_BULK_SIZE",
     "MAX_FIELD_SIZE",
+    "ManualRemittanceAdvice",
     "Medication",
     "MedicationCoding",
     "MedicationHistoryMedication",
@@ -1346,24 +1570,32 @@
     "NamespaceWriteDenied",
     "NewLineItemAdjustment",
     "NewLineItemPayment",
+    "NewRemittanceDocument",
     "Note",
     "NoteActionEvent",
     "NoteMetadata",
+    "NoteParticipant",
     "NoteStateChangeEvent",
     "NoteTask",
+    "NoteTaskLabel",
     "NoteType",
+    "NoteTypeChange",
+    "NoteTypePossibleDuration",
     "Observation",
     "ObservationCoding",
     "ObservationComponent",
     "ObservationComponentCoding",
+    "ObservationComponentValueCoding",
     "ObservationValueCoding",
     "Organization",
     "OrganizationAddress",
     "OrganizationContactPoint",
+    "OrganizationSetting",
     "OrganizationalEntity",
     "Patient",
     "PatientAddress",
     "PatientAdministrativeDocument",
+    "PatientChartDocument",
     "PatientConsent",
     "PatientConsentCoding",
     "PatientConsentRejectionCoding",
@@ -1376,18 +1608,27 @@
     "PatientGroup",
     "PatientGroupMember",
     "PatientIdentificationCard",
+    "PatientKnownLocation",
     "PatientMetadata",
+    "PatientParentGuardian",
     "PatientPhoto",
     "PatientPosting",
     "PatientSetting",
+    "PatientTribalAffiliationCoding",
     "PaymentCard",
     "PaymentCollection",
     "PayorSpecificCharge",
     "Plan",
     "PluginCommand",
+    "PortalAccessGrant",
+    "PortalAccessLevel",
+    "PortalInvitation",
+    "PortalInvitationRejectionReason",
+    "PortalInvitationStatus",
     "PracticeLocation",
     "PracticeLocationAddress",
     "PracticeLocationContactPoint",
+    "PracticeLocationLabAccountNumber",
     "PracticeLocationSetting",
     "Prescription",
     "PrescriptionChangeRequest",
@@ -1404,10 +1645,17 @@
     "ProcedureStatus",
     "ProtocolCurrent",
     "ProtocolOverride",
+    "ProtocolOverrideSnoozeReason",
+    "Provenance",
     "Question",
     "QuestionEnablementCondition",
     "Questionnaire",
+    "QuestionnaireItemGroup",
     "QuestionnaireQuestionMap",
+    "QuestionnaireResult",
+    "QuestionnaireSource",
+    "QuestionnaireStatus",
+    "QuestionnaireUseCase",
     "ReasonForVisit",
     "ReasonForVisitCoding",
     "ReasonForVisitSettingCoding",
@@ -1415,18 +1663,29 @@
     "Reference",
     "Referral",
     "ReferralActionEvent",
+    "ReferralDocument",
     "ReferralReport",
     "ReferralReportCoding",
     "ReferralReview",
     "RefillRequest",
     "RefillRequestCoding",
+    "RemarkCode",
     "RemoveAllergyEvent",
     "RemovePastMedicalHistoryEvent",
     "Report",
     "ResolveConditionEvent",
     "ResponseOption",
     "ResponseOptionSet",
+    "Role",
+    "RoleGroup",
+    "RoleGroupGroup",
+    "ScheduleDuration",
     "ServiceProvider",
+    "ServiceRequest",
+    "ServiceRequestCategoryCoding",
+    "ServiceRequestCoding",
+    "ServiceRequestReasonCondition",
+    "ServiceRequestStatus",
     "Snapshot",
     "SnapshotImage",
     "SpecialtyReportTemplate",
@@ -1436,8 +1695,12 @@
     "StaffAddress",
     "StaffContactPoint",
     "StaffExternalIdentifier",
+    "StaffIdentityVerification",
+    "StaffLabAccountNumber",
+    "StaffLabAccountNumberStaff",
     "StaffLicense",
     "StaffMetadata",
+    "StaffPermission",
     "StaffPhoto",
     "StaffRole",
     "StopMedicationEvent",
@@ -1463,9 +1726,18 @@
     "VitalSignReading",
     "proxy_field"
   ],
+  "canvas_sdk.v1.data.agent_run": [
+    "AgentRun",
+    "AgentRunProposal",
+    "AgentRunProposalStatus",
+    "AgentRunStatus",
+    "AgentRunSubject",
+    "AgentRunToolCall"
+  ],
   "canvas_sdk.v1.data.allergy_intolerance": [
     "AllergyIntolerance",
-    "AllergyIntoleranceCoding"
+    "AllergyIntoleranceCoding",
+    "AllergyIntoleranceReaction"
   ],
   "canvas_sdk.v1.data.application": [
     "Application"
@@ -1475,11 +1747,23 @@
     "AppointmentExternalIdentifier",
     "AppointmentLabel",
     "AppointmentMetadata",
-    "AppointmentProgressStatus"
+    "AppointmentProgressStatus",
+    "AppointmentReminder",
+    "AppointmentReminderStatus",
+    "AppointmentScheduledTogether"
   ],
   "canvas_sdk.v1.data.assessment": [
     "Assessment",
     "AssessmentStatus"
+  ],
+  "canvas_sdk.v1.data.attached_document": [
+    "LetterDocument",
+    "PatientChartDocument",
+    "ReferralDocument"
+  ],
+  "canvas_sdk.v1.data.authorization": [
+    "Authorization",
+    "AuthorizationDiagnosisCode"
   ],
   "canvas_sdk.v1.data.banner_alert": [
     "BannerAlert"
@@ -1501,6 +1785,7 @@
   ],
   "canvas_sdk.v1.data.business_line": [
     "BusinessLine",
+    "BusinessLineSetting",
     "BusinessLineState"
   ],
   "canvas_sdk.v1.data.calendar": [
@@ -1513,6 +1798,12 @@
   ],
   "canvas_sdk.v1.data.cancel_prescription_response": [
     "CancelPrescriptionResponse"
+  ],
+  "canvas_sdk.v1.data.care_plan": [
+    "CarePlan",
+    "CarePlanCoding",
+    "CarePlanIntent",
+    "CarePlanStatus"
   ],
   "canvas_sdk.v1.data.care_team": [
     "CareTeamMembership",
@@ -1555,6 +1846,14 @@
   "canvas_sdk.v1.data.claim_diagnosis_code": [
     "ClaimDiagnosisCode"
   ],
+  "canvas_sdk.v1.data.claim_event": [
+    "ClaimAssigneeEvent",
+    "ClaimCoverageEvent",
+    "ClaimCoverageEventType",
+    "ClaimSnoozeEvent",
+    "ClaimSnoozeState",
+    "ClaimStateChangeEvent"
+  ],
   "canvas_sdk.v1.data.claim_line_item": [
     "ClaimLineItem",
     "ClaimLineItemDiagnosisCode",
@@ -1562,6 +1861,11 @@
     "ClaimLineItemStatus",
     "FamilyPlanningOptions",
     "LineItemCodes"
+  ],
+  "canvas_sdk.v1.data.claim_response": [
+    "ClaimResponse",
+    "ClaimResponseDetail",
+    "ClaimResponseStatus"
   ],
   "canvas_sdk.v1.data.clipboard": [
     "Clipboard"
@@ -1572,8 +1876,13 @@
     "DeferCodingGapEvent",
     "ValidateCodingGapEvent"
   ],
+  "canvas_sdk.v1.data.collection_status_history": [
+    "CollectionStatus",
+    "CollectionStatusHistory"
+  ],
   "canvas_sdk.v1.data.command": [
     "Command",
+    "CommandEditedBy",
     "CommandMetadata"
   ],
   "canvas_sdk.v1.data.command_type_setting": [
@@ -1601,6 +1910,7 @@
   "canvas_sdk.v1.data.condition": [
     "ClinicalStatus",
     "Condition",
+    "ConditionCategoryCoding",
     "ConditionCoding"
   ],
   "canvas_sdk.v1.data.coverage": [
@@ -1631,17 +1941,24 @@
   ],
   "canvas_sdk.v1.data.detected_issue": [
     "DetectedIssue",
-    "DetectedIssueEvidence"
+    "DetectedIssueEvidence",
+    "DetectedIssueMitigation"
   ],
   "canvas_sdk.v1.data.device": [
-    "Device"
+    "Device",
+    "DeviceCoding"
   ],
   "canvas_sdk.v1.data.diagnostic_report": [
     "DiagnosticReport",
+    "DiagnosticReportCategoryCoding",
+    "DiagnosticReportCodeCoding",
     "DiagnosticReportStatus"
   ],
   "canvas_sdk.v1.data.diagnostic_view": [
-    "DiagnosticView"
+    "DiagnosticView",
+    "DiagnosticViewElement",
+    "DiagnosticViewElementCodingSystem",
+    "DiagnosticViewElementDataType"
   ],
   "canvas_sdk.v1.data.discount": [
     "Discount"
@@ -1651,8 +1968,12 @@
   ],
   "canvas_sdk.v1.data.dme": [
     "DmeOrder",
+    "DmeOrderActionEvent",
     "DmeProduct",
     "DmeProductCodeSystem"
+  ],
+  "canvas_sdk.v1.data.document_annotation": [
+    "DocumentAnnotation"
   ],
   "canvas_sdk.v1.data.document_history_event": [
     "DocumentHistoryEvent",
@@ -1666,6 +1987,9 @@
   ],
   "canvas_sdk.v1.data.document_review_delegation": [
     "DocumentReviewDelegation"
+  ],
+  "canvas_sdk.v1.data.document_type": [
+    "DocumentType"
   ],
   "canvas_sdk.v1.data.educational_material": [
     "EducationalMaterial"
@@ -1719,8 +2043,10 @@
     "HistoryOfPresentIllness"
   ],
   "canvas_sdk.v1.data.imaging": [
+    "ImagingCoding",
     "ImagingOrder",
     "ImagingOrderActionEvent",
+    "ImagingOrderAssessment",
     "ImagingReport",
     "ImagingReportCoding",
     "ImagingReportQuerySet",
@@ -1731,12 +2057,18 @@
     "ImagingReview"
   ],
   "canvas_sdk.v1.data.immunization": [
+    "ConsolidatedImmunization",
+    "ConsolidatedImmunizationCoding",
     "Immunization",
     "ImmunizationCoding",
     "ImmunizationReasonsNotGiven",
     "ImmunizationStatement",
     "ImmunizationStatementCoding",
     "ImmunizationStatus"
+  ],
+  "canvas_sdk.v1.data.inpatient": [
+    "InpatientFacility",
+    "InpatientStay"
   ],
   "canvas_sdk.v1.data.instruction": [
     "Instruction",
@@ -1753,6 +2085,7 @@
   ],
   "canvas_sdk.v1.data.invoice": [
     "Invoice",
+    "InvoiceClaim",
     "InvoiceRecipients",
     "InvoiceSentMeans",
     "InvoiceStatus",
@@ -1764,11 +2097,13 @@
     "LabOrderActionEvent",
     "LabOrderReason",
     "LabOrderReasonCondition",
+    "LabOrderSpecimen",
     "LabPartner",
     "LabPartnerTest",
     "LabPartnerTestQuestion",
     "LabPartnerTestQuestionChoice",
     "LabReport",
+    "LabReportProducer",
     "LabReportRemark",
     "LabReportTemplate",
     "LabReportTemplateField",
@@ -1777,19 +2112,30 @@
     "LabReview",
     "LabReviewQuerySet",
     "LabTest",
+    "LabTestAOE",
+    "LabTestAOEAnswerType",
     "LabValue",
     "LabValueCoding",
+    "LabValuePerformer",
+    "PracticeLocationLabAccountNumber",
+    "StaffLabAccountNumber",
+    "StaffLabAccountNumberStaff",
     "TransmissionType"
   ],
   "canvas_sdk.v1.data.letter": [
     "Language",
     "Letter",
-    "LetterActionEvent"
+    "LetterActionEvent",
+    "LetterLanguageTemplate",
+    "LetterTemplate",
+    "LetterTemplateType"
   ],
   "canvas_sdk.v1.data.line_item_transaction": [
+    "LineItemAllowed",
     "LineItemTransfer",
     "NewLineItemAdjustment",
-    "NewLineItemPayment"
+    "NewLineItemPayment",
+    "RemarkCode"
   ],
   "canvas_sdk.v1.data.medication": [
     "Medication",
@@ -1816,24 +2162,30 @@
     "Note",
     "NoteActionEvent",
     "NoteMetadata",
+    "NoteParticipant",
     "NoteStateChangeEvent",
     "NoteStates",
     "NoteType",
     "NoteTypeCategories",
+    "NoteTypeChange",
+    "NoteTypePossibleDuration",
     "NoteTypes",
-    "PracticeLocationPOS"
+    "PracticeLocationPOS",
+    "ScheduleDuration"
   ],
   "canvas_sdk.v1.data.observation": [
     "Observation",
     "ObservationCoding",
     "ObservationComponent",
     "ObservationComponentCoding",
+    "ObservationComponentValueCoding",
     "ObservationValueCoding"
   ],
   "canvas_sdk.v1.data.organization": [
     "Organization",
     "OrganizationAddress",
-    "OrganizationContactPoint"
+    "OrganizationContactPoint",
+    "OrganizationSetting"
   ],
   "canvas_sdk.v1.data.organizational_entity": [
     "OrganizationalEntity"
@@ -1850,10 +2202,13 @@
     "PatientExternalIdentifier",
     "PatientFacilityAddress",
     "PatientIdentificationCard",
+    "PatientKnownLocation",
     "PatientMetadata",
+    "PatientParentGuardian",
     "PatientPhoto",
     "PatientSetting",
     "PatientSettingConstants",
+    "PatientTribalAffiliationCoding",
     "SexAtBirth"
   ],
   "canvas_sdk.v1.data.patient_administrative_document": [
@@ -1874,6 +2229,11 @@
     "PaymentCard"
   ],
   "canvas_sdk.v1.data.payment_collection": [
+    "CardRefund",
+    "CardRefundScope",
+    "CardRefundStatus",
+    "CreditCardCharge",
+    "CreditCardChargeState",
     "PaymentCollection",
     "PostingMethods"
   ],
@@ -1886,11 +2246,29 @@
   "canvas_sdk.v1.data.plugin_command": [
     "PluginCommand"
   ],
+  "canvas_sdk.v1.data.population_health": [
+    "Campaign",
+    "Intervention",
+    "InterventionPatient"
+  ],
+  "canvas_sdk.v1.data.portal_access_grant": [
+    "PortalAccessGrant",
+    "PortalAccessLevel"
+  ],
+  "canvas_sdk.v1.data.portal_invitation": [
+    "PortalInvitation",
+    "PortalInvitationRejectionReason",
+    "PortalInvitationStatus"
+  ],
   "canvas_sdk.v1.data.posting": [
     "BasePosting",
     "BaseRemittanceAdvice",
+    "BaseRemittanceAdviceClaim",
     "BulkPatientPosting",
     "CoveragePosting",
+    "ElectronicRemittanceAdvice",
+    "ManualRemittanceAdvice",
+    "NewRemittanceDocument",
     "PatientPosting"
   ],
   "canvas_sdk.v1.data.practicelocation": [
@@ -1926,21 +2304,34 @@
   "canvas_sdk.v1.data.protocol_override": [
     "IntervalUnit",
     "ProtocolOverride",
+    "ProtocolOverrideSnoozeReason",
     "Status"
   ],
   "canvas_sdk.v1.data.protocol_result": [
     "ProtocolResult",
     "ProtocolResultStatus"
   ],
+  "canvas_sdk.v1.data.provenance": [
+    "Provenance",
+    "ProvenanceAction",
+    "ProvenanceParticipantType"
+  ],
   "canvas_sdk.v1.data.questionnaire": [
     "Interview",
     "InterviewQuerySet",
     "InterviewQuestionResponse",
     "InterviewQuestionnaireMap",
+    "InterviewSkippedQuestion",
     "Question",
     "QuestionEnablementCondition",
     "Questionnaire",
+    "QuestionnaireItemGroup",
     "QuestionnaireQuestionMap",
+    "QuestionnaireResult",
+    "QuestionnaireResultQuerySet",
+    "QuestionnaireSource",
+    "QuestionnaireStatus",
+    "QuestionnaireUseCase",
     "ResponseOption",
     "ResponseOptionSet"
   ],
@@ -1984,8 +2375,21 @@
   "canvas_sdk.v1.data.resolve_condition_event": [
     "ResolveConditionEvent"
   ],
+  "canvas_sdk.v1.data.role": [
+    "AuthGroup",
+    "Role",
+    "RoleGroup",
+    "RoleGroupGroup"
+  ],
   "canvas_sdk.v1.data.service_provider": [
     "ServiceProvider"
+  ],
+  "canvas_sdk.v1.data.service_request": [
+    "ServiceRequest",
+    "ServiceRequestCategoryCoding",
+    "ServiceRequestCoding",
+    "ServiceRequestReasonCondition",
+    "ServiceRequestStatus"
   ],
   "canvas_sdk.v1.data.snapshot": [
     "Snapshot",
@@ -2003,8 +2407,12 @@
     "StaffExternalIdentifier",
     "StaffLicense",
     "StaffMetadata",
+    "StaffPermission",
     "StaffPhoto",
     "StaffRole"
+  ],
+  "canvas_sdk.v1.data.staff_identity_verification": [
+    "StaffIdentityVerification"
   ],
   "canvas_sdk.v1.data.stop_medication_event": [
     "StopMedicationEvent"
@@ -2012,6 +2420,7 @@
   "canvas_sdk.v1.data.task": [
     "EventType",
     "NoteTask",
+    "NoteTaskLabel",
     "Task",
     "TaskComment",
     "TaskLabel",

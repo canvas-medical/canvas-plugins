@@ -5,6 +5,7 @@ import pytest
 from pydantic_core import ValidationError
 
 from canvas_sdk.commands import AssessCommand
+from canvas_sdk.commands.constants import CategoryDomain
 from canvas_sdk.test_utils.factories import NoteFactory, PatientFactory
 from canvas_sdk.v1.data import Command, Condition, Note, Patient
 
@@ -289,3 +290,55 @@ def test_originate_omits_show_in_problem_list_when_unset(note: Note) -> None:
     effect = AssessCommand(note_uuid=str(note.id), icd10_code="J029").originate()
 
     assert "show_in_problem_list" not in json.loads(effect.payload)["data"]
+
+
+# --- category domain -------------------------------------------------------
+
+
+@pytest.mark.parametrize("domain", list(CategoryDomain))
+def test_originate_sends_category_domain(note: Note, domain: CategoryDomain) -> None:
+    """Every domain Canvas records is sent as its value."""
+    effect = AssessCommand(
+        note_uuid=str(note.id), icd10_code="J029", category_domain=domain
+    ).originate()
+
+    assert json.loads(effect.payload)["data"]["category_domain"] == domain.value
+
+
+def test_originate_omits_category_domain_when_unset(note: Note) -> None:
+    """Leaving the domain out doesn't send it, so the command keeps its domain."""
+    effect = AssessCommand(note_uuid=str(note.id), icd10_code="J029").originate()
+
+    assert "category_domain" not in json.loads(effect.payload)["data"]
+
+
+def test_category_domain_rejects_an_unknown_value() -> None:
+    """Only Canvas's domains are accepted."""
+    with pytest.raises(ValidationError):
+        AssessCommand(category_domain="housing")  # type: ignore[arg-type]
+
+
+def test_domain_with_problem_list_off_is_refused(note: Note) -> None:
+    """An encounter diagnosis has no domain, as on the command card."""
+    command = AssessCommand(
+        note_uuid=str(note.id),
+        icd10_code="J029",
+        show_in_problem_list=False,
+        category_domain=CategoryDomain.SDOH,
+    )
+
+    with pytest.raises(ValidationError, match="cannot be sent with show_in_problem_list=False"):
+        command.originate()
+
+
+@pytest.mark.parametrize("show", [True, None])
+def test_domain_is_accepted_unless_problem_list_is_off(note: Note, show: bool | None) -> None:
+    """A problem list item, or a condition keeping its status, can carry a domain."""
+    command = AssessCommand(
+        note_uuid=str(note.id),
+        icd10_code="J029",
+        show_in_problem_list=show,
+        category_domain=CategoryDomain.SDOH,
+    )
+
+    assert command.originate()

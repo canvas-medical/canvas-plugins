@@ -6,14 +6,23 @@ person signed in with ``canvas login``:
 
   * ``canvas login`` / ``canvas logout``: the browser sign-in and its revocation.
   * ``canvas whoami``: which platform, and who the CLI signs in as there.
-  * ``canvas init``: scaffolds a plugin; signed in, it names it
-    ``<prefix>__<package>`` and registers it with platform.
+  * ``canvas init``: scaffolds a plugin; signed in, it names it ``<prefix>__<package>``
+    by convention, records the publisher in its manifest and registers it with platform.
   * ``canvas deploy``: commits and pushes the working tree, or pushes a snapshot of a
-    plugin inside a larger repository, then deploys it.
+    plugin inside a larger repository, to ``main`` or to the branch ``--branch``
+    names, then deploys it. With ``--plugin``, deploys released versions of several
+    plugins together in one deployment, or with ``--ref`` every named plugin at that
+    pushed branch or tag, pushing nothing.
   * ``canvas clone``: checks out a plugin's repository, ready to push.
-  * ``canvas config set`` / ``unset`` and ``canvas uninstall``: through platform
-    for a plugin it manages, and directly against the instance otherwise.
+  * ``canvas enable`` / ``disable``, ``canvas config list`` / ``set`` / ``unset`` and
+    ``canvas uninstall``: through platform for a plugin it manages. Signed in, any
+    other plugin is refused unless it targets localhost; signed out, these go directly
+    against the instance.
   * ``canvas git-credential``: hidden; git runs it to mint a push token.
+
+``managed_instance``, defined in ``routing`` and re-exported here, decides whether an
+instance command (``list``, ``logs``, ``namespace *``) goes through platform, which it
+does for an instance platform manages, and refuses any other Canvas instance while signed in.
 """
 
 from __future__ import annotations
@@ -29,12 +38,18 @@ from typing import Any, TextIO
 import click
 import typer
 
-from canvas_cli.apps.auth.utils import get_default_host
+from canvas_cli.apps.auth.utils import configured_default_host, get_default_host, instance_slug
 from canvas_cli.apps.platform import auth, git
 from canvas_cli.apps.platform.client import PlatformClient, PlatformError
+from canvas_cli.apps.platform.routing import managed_instance as managed_instance  # noqa: PLC0414 — explicit re-export
+from canvas_cli.apps.platform.routing import refuse_unmanaged, require_managed
 from canvas_cli.apps.plugin import plugin as instance_plugin
+from canvas_cli.utils.platform_notice import print_credentials_ini_deprecation
+from canvas_cli.utils.validators.validators import normalized_version
 
-PLUGIN_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*__[a-z][a-z0-9_]*$")
+PLUGIN_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*$")
+# Canvas Platform's limit.
+PLUGIN_NAME_MAX_LENGTH = 255
 
 DEPLOYMENT_TERMINAL = frozenset({"succeeded", "partial", "failed", "cancelled"})
 POLL_INTERVAL_SECONDS = 2.0
@@ -52,30 +67,176 @@ _INSTANCE_HELP = "Instance slug to target (repeatable)"
 # -- names and publishers ----------------------------------------------------
 
 
-def manifest_name(plugin_dir: Path) -> str:
-    """The manifest ``name`` of the plugin package in ``plugin_dir``."""
-    manifest = plugin_dir / "CANVAS_MANIFEST.json"
+def _read_manifest(plugin_dir: Path) -> tuple[Path, str, dict[str, Any]]:
+    """The manifest path, its text and its parsed object.
+
+    Args:
+        plugin_dir (Path): The plugin package directory.
+
+    Returns:
+        tuple[Path, str, dict[str, Any]]: The manifest path, its raw text and its JSON object.
+
+    Raises:
+        typer.BadParameter: The manifest is missing, unreadable or not a JSON object.
+    """
+    manifest: Path = plugin_dir / "CANVAS_MANIFEST.json"
     if not manifest.exists():
         raise typer.BadParameter(f"'{plugin_dir}' has no CANVAS_MANIFEST.json")
     try:
-        name = json.loads(manifest.read_text()).get("name")
+        text: str = manifest.read_text(encoding="utf-8")
+        data: Any = json.loads(text)
     except (ValueError, OSError) as exc:
         raise typer.BadParameter(f"Could not read {manifest}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise typer.BadParameter(f"Could not read {manifest}: it is not a JSON object")
+    return manifest, text, data
+
+
+def manifest_name(plugin_dir: Path) -> str:
+    """The manifest ``name`` of the plugin package in ``plugin_dir``."""
+    manifest, _, data = _read_manifest(plugin_dir)
+    name: Any = data.get("name")
     if not name:
         raise typer.BadParameter(f'{manifest} is missing a "name"')
     return str(name)
 
 
-def require_prefixed_name(name: str) -> None:
-    """Refuse a manifest name that does not carry a publisher prefix."""
-    if PLUGIN_NAME_PATTERN.match(name):
+def manifest_publisher(plugin_dir: Path) -> str | None:
+    """The manifest ``publisher`` of the plugin package in ``plugin_dir``.
+
+    Args:
+        plugin_dir (Path): The plugin package directory.
+
+    Returns:
+        str | None: The publisher slug, or None when the manifest has no ``publisher``.
+            An empty string is returned as is.
+
+    Raises:
+        typer.BadParameter: The manifest is missing or unreadable, or ``publisher`` is
+            not a string, null included, since Canvas Platform refuses that at push.
+    """
+    manifest, _, data = _read_manifest(plugin_dir)
+    if "publisher" not in data:
+        return None
+    publisher: Any = data["publisher"]
+    if not isinstance(publisher, str):
+        raise typer.BadParameter(f'{manifest} has a "publisher" that is not a string')
+    return publisher
+
+
+def write_manifest_publisher(plugin_dir: Path, slug: str) -> None:
+    """Record ``slug`` as the manifest's ``publisher``, right after ``name``.
+
+    The deploy commits the manifest, so only the ``publisher`` line changes: an existing
+    top-level value is replaced where it stands, or a line is added after the top-level
+    ``name`` line. A manifest whose top level does not sit one key per line (a one-line
+    manifest, say) is written out again with its indent and its trailing newline. Its
+    line endings, LF or CRLF, are kept.
+
+    Args:
+        plugin_dir (Path): The plugin package directory.
+        slug (str): The slug of the Canvas Platform organization that publishes the plugin.
+
+    Raises:
+        typer.BadParameter: The manifest is missing or unreadable.
+    """
+    manifest, text, data = _read_manifest(plugin_dir)
+    # read_text turns CRLF into "\n"; write_text turns "\n" back into this.
+    newline: str = "\r\n" if b"\r\n" in manifest.read_bytes() else "\n"
+    indent_match: re.Match[str] | None = re.search(r"^( +|\t)\S", text, flags=re.MULTILINE)
+    indent: str | int = indent_match.group(1) if indent_match else 4
+    expected: dict[str, Any] = {**data, "publisher": slug}
+    if indent_match:
+        edited: str | None = _edit_publisher_line(text, indent_match.group(1), slug)
+        if edited is not None and _loads_without_duplicate_keys(edited) == expected:
+            manifest.write_text(edited, encoding="utf-8", newline=newline)
+            return
+    rebuilt: dict[str, Any] = {}
+    if "publisher" in data:
+        rebuilt = {**data, "publisher": slug}
+    else:
+        for key, value in data.items():
+            rebuilt[key] = value
+            if key == "name":
+                rebuilt["publisher"] = slug
+        rebuilt.setdefault("publisher", slug)
+    output: str = json.dumps(rebuilt, indent=indent, ensure_ascii=False)
+    if text.endswith("\n"):
+        output += "\n"
+    manifest.write_text(output, encoding="utf-8", newline=newline)
+
+
+def _loads_without_duplicate_keys(text: str) -> Any:
+    """``text`` parsed as JSON, or None when an object in it repeats a key.
+
+    ``json.loads`` keeps the last of two equal keys, so an edit that adds a second
+    ``publisher`` would otherwise parse to the expected manifest.
+
+    Args:
+        text (str): JSON text.
+
+    Returns:
+        Any: The parsed value, or None when a key repeats.
+    """
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        keys: list[str] = [key for key, _ in pairs]
+        if len(keys) != len(set(keys)):
+            raise ValueError("repeated key")
+        return dict(pairs)
+
+    try:
+        return json.loads(text, object_pairs_hook=unique)
+    except ValueError:
+        return None
+
+
+_JSON_STRING = r'"(?:[^"\\]|\\.)*"'
+
+
+def _edit_publisher_line(text: str, indent: str, slug: str) -> str | None:
+    """``text`` with its top-level ``publisher`` set to ``slug``, changing that line alone.
+
+    A top-level key is one whose line starts with exactly one ``indent``. The caller
+    checks the result parses to the expected manifest, so a layout this misreads is
+    written out again instead.
+
+    Args:
+        text (str): The manifest text.
+        indent (str): The manifest's indent unit, as found on its first indented line.
+        slug (str): The publisher slug to record.
+
+    Returns:
+        str | None: The edited text, or None when the top level has no ``name`` line to
+            add the publisher after.
+    """
+    value: str = json.dumps(slug, ensure_ascii=False)
+    key: str = rf"^{re.escape(indent)}(?=\S)"
+    existing: re.Pattern[str] = re.compile(
+        rf'({key}"publisher"\s*:\s*)(?:{_JSON_STRING}|null)', flags=re.MULTILINE
+    )
+    if existing.search(text):
+        return existing.sub(lambda m: m.group(1) + value, text, count=1)
+    name_line: re.Pattern[str] = re.compile(
+        rf'{key}"name"\s*:\s*{_JSON_STRING}\s*,[ \t]*\n', flags=re.MULTILINE
+    )
+    found: re.Match[str] | None = name_line.search(text)
+    if found is None:
+        return None
+    return f'{text[: found.end()]}{indent}"publisher": {value},\n{text[found.end() :]}'
+
+
+def require_valid_name(name: str) -> None:
+    """Refuse a manifest name that is not a valid Python package name within the length limit."""
+    if PLUGIN_NAME_PATTERN.fullmatch(name) and len(name) <= PLUGIN_NAME_MAX_LENGTH:
         return
-    package = re.sub(r"[^a-z0-9_]", "_", name.lower()).strip("_") or "package"
+    package: str = re.sub(r"[^a-z0-9_]", "_", name.lower()).strip("_") or "package"
+    package = package.lstrip("0123456789_")[:PLUGIN_NAME_MAX_LENGTH] or "package"
     raise typer.BadParameter(
-        f"The plugin name '{name}' is not publisher-prefixed. Canvas Platform needs a "
-        f"publisher-prefixed name like `<your org prefix>__{package}`, made of lowercase "
-        "letters, digits and underscores, in the manifest, the package folder and its "
-        "imports. `canvas login` lists your organizations' prefixes."
+        f"The plugin name '{name}' is not valid. A name starts with a lowercase letter, then "
+        f"holds lowercase letters, digits and underscores, at most {PLUGIN_NAME_MAX_LENGTH} "
+        "characters, because it is a Python package. Rename it in "
+        f"the manifest, the package folder and its imports, for example `{package}`."
     )
 
 
@@ -97,49 +258,174 @@ def require_folder_matches_name(plugin_dir: Path, name: str) -> None:
     )
 
 
-def _matching_organization(me: dict[str, Any], name: str) -> dict[str, Any] | None:
-    """The organization whose prefix the name carries; the longest prefix wins."""
-    matches = [
+def require_no_ignored_python(plugin_dir: Path) -> None:
+    """Refuse a package holding Python files git ignores.
+
+    Validation reads the package on disk, but the push carries only what git tracks,
+    so an ignored module passes validation and is missing on the instance. Paths
+    under a dot-folder or ``node_modules`` are left out, since validation and
+    ``canvas install`` skip them too.
+    """
+    ignored = [
+        path
+        for path in git.ignored_python_files(plugin_dir)
+        if not any(part.startswith(".") or part == "node_modules" for part in Path(path).parts)
+    ]
+    if not ignored:
+        return
+    raise typer.BadParameter(
+        f"Git ignores these Python files in '{plugin_dir}', so the push would leave them out: "
+        f"{', '.join(ignored)}. Stop ignoring them in .gitignore, or move them out of the "
+        "package, then try again."
+    )
+
+
+def _no_push_role(*organizations: dict[str, Any]) -> typer.BadParameter:
+    """The refusal for organizations whose roles do not include pushing plugin code."""
+    names: str = ", ".join(str(o.get("name") or o["slug"]) for o in organizations)
+    return typer.BadParameter(
+        f"Your roles in {names} do not include pushing plugin code. Ask an organization "
+        "admin for the Plugin developer role."
+    )
+
+
+def _matching_organization(organizations: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
+    """The person's organization whose ``plugin_prefix`` ``name`` carries; the longest wins.
+
+    Args:
+        organizations (list[dict[str, Any]]): The person's organizations from ``/me``.
+        name (str): The plugin name.
+
+    Returns:
+        dict[str, Any] | None: The organization, or None when the name carries no prefix of
+            the person's organizations.
+    """
+    matches: list[dict[str, Any]] = [
         organization
-        for organization in me.get("organizations", [])
+        for organization in organizations
         if organization.get("plugin_prefix")
         and name.startswith(f"{organization['plugin_prefix']}__")
     ]
     return max(matches, key=lambda o: len(o["plugin_prefix"]), default=None)
 
 
-def _publisher(client: PlatformClient, name: str, *, pushing: bool) -> str:
-    """The slug of the organization that publishes ``name``.
-
-    It is the person's organization whose ``plugin_prefix`` the name carries. A
-    Canvas employee, who reaches every organization without belonging to it, may
-    also deploy a plugin that already exists under another publisher.
+def _legacy_publisher(client: PlatformClient, name: str, declared: str | None) -> str | None:
+    """The slug of the organization that publishes the plugin named ``name`` the person sees
+    on Canvas Platform, member or not, else None. Platform authorizes the push and the
+    deployment itself. A 409 ``ambiguous`` (several publishers) is settled by the manifest
+    ``publisher`` when it names one, and otherwise counts as none.
     """
-    me = client.me()
-    organization = _matching_organization(me, name)
-    if organization is None:
-        if me.get("canvas_employee") and (existing := client.plugin(name)):
-            return str(existing["publisher"])
-        prefixes = sorted(
-            {o["plugin_prefix"] for o in me.get("organizations", []) if o.get("plugin_prefix")}
+    try:
+        plugin: dict[str, Any] | None = client.plugin(name)
+    except PlatformError as error:
+        if error.code != "ambiguous":
+            raise
+        if not declared:
+            return None
+        plugin = client.plugin(name, declared)
+    if plugin is None:
+        return None
+    return str(plugin.get("publisher") or "") or None
+
+
+def _publisher(
+    client: PlatformClient,
+    plugin_dir: Path,
+    name: str,
+    *,
+    pushing: bool,
+    records: bool,
+    held: str | None,
+) -> tuple[str, bool]:
+    """The slug of the organization that publishes ``name``, and whether the person picked it.
+
+    It is ``held`` when the manifest names no other ``publisher``; else the manifest's
+    ``publisher`` when it names an organization the person belongs to, or any
+    ``publisher`` for a deploy that pushes nothing, whose deployment Canvas Platform
+    authorizes on its own (a Canvas employee deploys in every organization without
+    belonging to it); else the person's organization whose ``plugin_prefix`` the name
+    carries; else the only organization the person can publish in; else, at a terminal,
+    the one the person picks. The choice is returned, not written: a regular push records it in the manifest once the package is accepted (``records``), and any
+    other deploy prints the line to add instead. Without a terminal, several
+    organizations are refused with the manifest line that chooses one.
+
+    Args:
+        client (PlatformClient): The signed-in platform client.
+        plugin_dir (Path): The plugin package directory.
+        name (str): The plugin name, for messages.
+        pushing (bool): Whether the command pushes code, which needs ``push_plugin_code``.
+        records (bool): Whether the command is a regular push, which records a picked
+            publisher in the manifest.
+        held (str | None): The organization that publishes ``name`` on Platform, for a
+            legacy name outside the character rule, whether or not the person belongs to it.
+
+    Returns:
+        tuple[str, bool]: The publishing organization's slug, and whether the person
+            picked it at the prompt and the regular push is to record it.
+
+    Raises:
+        typer.BadParameter: No organization can publish the plugin, or the choice is unclear.
+    """
+    organizations: list[dict[str, Any]] = client.me().get("organizations", [])
+    slugs: str = ", ".join(str(o["slug"]) for o in organizations)
+    declared: str | None = manifest_publisher(plugin_dir)
+    if held is not None and declared in (None, held):
+        # Platform refuses a push or deployment the person may not make.
+        print(f"Publishing as {held}, which publishes {name} on Canvas Platform.")
+        return held, False
+    if declared is not None:  # "" is a value too, and is refused below as no organization
+        match: dict[str, Any] | None = next(
+            (o for o in organizations if o["slug"] == declared), None
         )
-        package = name.split("__", 1)[-1]
-        yours = (
-            f" Your organizations' prefixes: {', '.join(prefixes)}."
-            if prefixes
-            else " You do not belong to any organization on Canvas Platform."
-        )
+        if match is None and declared and not pushing:
+            return declared, False
+        if match is None:
+            yours: str = (
+                f"Your organizations: {slugs}."
+                if organizations
+                else "You do not belong to any organization on Canvas Platform."
+            )
+            raise typer.BadParameter(
+                f"'{name}' names publisher '{declared}', which is not an organization you "
+                f"belong to on Canvas Platform. {yours}"
+            )
+        if pushing and "push_plugin_code" not in match.get("capabilities", []):
+            raise _no_push_role(match)
+        return declared, False
+
+    prefixed: dict[str, Any] | None = _matching_organization(organizations, name)
+    if prefixed is not None:
+        if pushing and "push_plugin_code" not in prefixed.get("capabilities", []):
+            raise _no_push_role(prefixed)
+        print(f"Publishing as {prefixed['slug']}, whose prefix the name carries.")
+        return str(prefixed["slug"]), False
+
+    eligible: list[dict[str, Any]] = [
+        o for o in organizations if not pushing or "push_plugin_code" in o.get("capabilities", [])
+    ]
+    if not eligible:
+        if organizations:
+            raise _no_push_role(*organizations)
+        raise typer.BadParameter("You do not belong to any organization on Canvas Platform.")
+    if len(eligible) == 1:
+        only: str = str(eligible[0]["slug"])
+        print(f"Publishing as {only}, the only organization you can publish in.")
+        return only, False
+    if not git.interactive():
         raise typer.BadParameter(
-            f"'{name}' does not start with the prefix of an organization you belong to, so "
-            f"there is no publisher to deploy it as. Use a publisher-prefixed name like "
-            f"`<your org prefix>__{package}`.{yours}"
+            "You can publish in several organizations: "
+            f"{', '.join(str(o['slug']) for o in eligible)}. "
+            'Add "publisher": "<slug>" to CANVAS_MANIFEST.json to choose one.'
         )
-    if pushing and "push_plugin_code" not in organization.get("capabilities", []):
-        raise typer.BadParameter(
-            f"Your roles in {organization.get('name') or organization['slug']} do not include "
-            "pushing plugin code. Ask an organization admin for the Plugin developer role."
-        )
-    return str(organization["slug"])
+    chosen: str = str(_choose_organization(eligible, None)["slug"])
+    if not records:
+        print(_publisher_hint(chosen))
+    return chosen, records
+
+
+def _publisher_hint(slug: str) -> str:
+    """The manifest line that skips the publisher question, for a deploy that does not write it."""
+    return f'Add "publisher": "{slug}" to CANVAS_MANIFEST.json and commit it to skip this question.'
 
 
 # -- targets -----------------------------------------------------------------
@@ -263,7 +549,8 @@ def _report(deployment: dict[str, Any] | None, deployment_id: str, *, what: str)
         raise typer.Exit(1)
     skipped_because = _SKIPPED_BECAUSE.get(str(deployment.get("action")), "nothing to do there")
     for target in deployment.get("targets", []):
-        line = f"  {target.get('plugin')} on {target.get('instance')}: {target.get('status')}"
+        wave = f" (wave {target['wave']})" if "wave" in target else ""
+        line = f"  {target.get('plugin')} on {target.get('instance')}{wave}: {target.get('status')}"
         if target.get("error"):
             line += f": {target['error']}"
         elif target.get("status") == "skipped":
@@ -282,6 +569,43 @@ def _report(deployment: dict[str, Any] | None, deployment_id: str, *, what: str)
     raise typer.Exit(1)
 
 
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _short_ref(ref: str) -> str:
+    """A ref as printed: a full commit sha shortened to 12 characters, a branch or tag whole.
+
+    Args:
+        ref (str): The branch, tag or commit.
+
+    Returns:
+        str: The ref to print.
+    """
+    return ref[:12] if _COMMIT_SHA.fullmatch(ref) else ref
+
+
+def _describe(entry: dict[str, str]) -> str:
+    """One deploy entry as ``[<publisher>/]<name>@<version or ref>``."""
+    publisher = f"{entry['publisher']}/" if entry.get("publisher") else ""
+    at = entry["version"] if "version" in entry else _short_ref(entry["ref"])
+    return f"{publisher}{entry['name']}@{at}"
+
+
+def _holds(entries: list[dict[str, str]], plugin: dict[str, str]) -> bool:
+    """Whether ``entries`` already name ``plugin``: the same name, and the same publisher
+    where both name one.
+    """
+    return any(
+        entry["name"] == plugin["name"]
+        and (
+            not entry.get("publisher")
+            or not plugin.get("publisher")
+            or entry["publisher"] == plugin["publisher"]
+        )
+        for entry in entries
+    )
+
+
 def _dispatch(
     client: PlatformClient,
     action: str,
@@ -291,8 +615,35 @@ def _dispatch(
     what: str,
     assume_yes: bool = False,
 ) -> None:
-    """Create a deployment, walk its consent requests, and wait for it to settle."""
-    deployment = client.create_deployment(action, plugins, instances)
+    """Create a deployment, walk its consent requests, and wait for it to settle.
+
+    A deploy refused because plugins left running pin another version of a shared
+    plugin can go out together with releases of those plugins that fit. Canvas
+    Platform names them; a person at a terminal decides, since it deploys plugins
+    the command did not name. The request is resent as it was, each entry keeping
+    its ref or version, with the named plugins it did not hold added by version.
+    Under ``--yes``, without a TTY, or for a request that already named several
+    plugins, the refusal stands.
+    """
+    try:
+        deployment = client.create_deployment(action, plugins, instances)
+    except PlatformError as refusal:
+        if action != "deploy" or refusal.code != "dependency_conflict" or not refusal.together:
+            raise
+        refusal.show()
+        if assume_yes or len(plugins) > 1 or not git.interactive():
+            raise typer.Exit(1) from None
+        if not typer.confirm("Deploy them together?", default=False):
+            raise typer.Exit(1) from None
+        added = [
+            {"name": entry["name"], "version": entry["version"]}
+            | ({"publisher": entry["publisher"]} if entry.get("publisher") else {})
+            for entry in refusal.together
+            if not _holds(plugins, entry)
+        ]
+        plugins = [*plugins, *added]
+        what = "Deploy of " + ", ".join(_describe(entry) for entry in plugins)
+        deployment = client.create_deployment(action, plugins, instances)
     print(f"Deployment {deployment['id']} created.")
     if deployment.get("status") == "pending_consent":
         _walk_consent(client, deployment, assume_yes=assume_yes)
@@ -409,9 +760,25 @@ def _read_credential_request(stream: TextIO) -> dict[str, str]:
     return request
 
 
-def plugin_from_repo_path(path: str) -> str:
-    """The plugin name in a repository path ``<publisher>/<name>.git``."""
-    return path.strip("/").rsplit("/", 1)[-1].removesuffix(".git")
+def repo_plugin(path: str) -> tuple[str | None, str]:
+    """The publisher and plugin name in a repository path.
+
+    Platform's paths are ``/git/<publisher>/<name>.git``. The leading ``git`` segment is
+    the server's mount point, so the publisher is the segment before the name only when
+    one remains.
+
+    Args:
+        path (str): The repository path git sends to the credential helper.
+
+    Returns:
+        tuple[str | None, str]: The publisher (None for a bare ``<name>.git``) and the name.
+    """
+    segments: list[str] = path.strip("/").split("/")
+    if segments[0] == "git":
+        segments = segments[1:]
+    name: str = segments[-1].removesuffix(".git")
+    publisher: str | None = segments[-2] if len(segments) >= 2 else None
+    return publisher, name
 
 
 def git_credential(
@@ -437,7 +804,8 @@ def git_credential(
         raise typer.Exit(1)
     try:
         client = PlatformClient(auth.resolve_platform_url(platform))
-        credential = client.git_credentials(plugin_from_repo_path(path))
+        publisher, name = repo_plugin(path)
+        credential = client.git_credentials(name, publisher)
     except click.ClickException as error:
         print(f"canvas: {error.message}", file=sys.stderr)
         raise typer.Exit(1) from error
@@ -445,7 +813,7 @@ def git_credential(
     print(f"username={credential.get('username') or 'git'}")
     print(f"password={credential['password']}")
     if expires_at := credential.get("expires_at"):
-        expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+        expiry = datetime.fromisoformat(str(expires_at))
         print(f"password_expiry_utc={int(expiry.timestamp())}")
 
 
@@ -469,14 +837,54 @@ def _require_package_at_repo_root(plugin_dir: Path) -> None:
         )
 
 
+def _require_branch_name(plugin_dir: Path, branch: str) -> None:
+    """Refuse a ``--branch`` that is ``main`` or that git does not accept as a branch name.
+
+    ``check-ref-format --branch`` also expands ``@{-1}`` to the name of the branch
+    checked out before the current one, so a name that comes back changed is
+    refused rather than pushed under a name the person did not type.
+    """
+    if branch == "main":
+        raise typer.BadParameter(
+            "--branch names a branch other than 'main', which Canvas Platform deploys to "
+            "every instance. Leave --branch out to push to the plugin's default branch."
+        )
+    git.require_installed()
+    result = git.run(plugin_dir, "check-ref-format", "--branch", branch)
+    if result.returncode != 0 or result.stdout.strip() != branch:
+        raise typer.BadParameter(f"'{branch}' is not a valid branch name.")
+
+
+def _target_and_default_branch(registered: dict[str, Any], branch: str | None) -> tuple[str, str]:
+    """The branch to push to and the plugin's default branch, in that order.
+
+    The target is ``branch``, or the default branch when none is given. A ``--branch``
+    equal to the default branch is refused, because a plain deploy already pushes
+    there and Platform deploys that branch to any instance.
+    """
+    default: str = registered.get("default_branch") or "main"
+    if branch == default:
+        raise typer.BadParameter(
+            f"'{branch}' is the plugin's default branch on Canvas Platform. "
+            "To deploy to it, leave --branch out."
+        )
+    return branch or default, default
+
+
 def _push_snapshot(
-    client: PlatformClient, plugin_dir: Path, publisher: str, name: str, platform: str
+    client: PlatformClient,
+    plugin_dir: Path,
+    publisher: str,
+    name: str,
+    platform: str,
+    branch: str | None,
 ) -> str:
     """Register the plugin and push the package's committed contents as one new commit.
 
-    Returns the commit on the default branch.
+    Returns the commit on ``branch``, or on the default branch when ``branch`` is None.
     """
     snapshot = git.snapshot_source(plugin_dir)
+    require_no_ignored_python(plugin_dir)
     if not git.on_a_remote(plugin_dir):
         print(
             f"Warning: {snapshot.commit[:12]} is not on any remote branch of the repository "
@@ -485,14 +893,16 @@ def _push_snapshot(
             flush=True,
         )
     registered = client.register_plugin(publisher, name)
+    target, default = _target_and_default_branch(registered, branch)
     me = client.me()
     return git.push_snapshot(
         snapshot,
         name,
         registered["git_url"],
-        registered.get("default_branch") or "main",
+        target,
         platform,
         author=(me.get("name") or me["email"], me["email"]),
+        default_branch=default,
     )
 
 
@@ -505,45 +915,193 @@ def _push(
     *,
     assume_yes: bool,
     snapshot: bool,
+    branch: str | None,
+    record_publisher: bool,
 ) -> str:
-    """Register the plugin, connect its repository and push HEAD to the default branch.
+    """Register the plugin, connect its repository and push HEAD to ``branch``.
+
+    ``branch`` defaults to the plugin's default branch. With ``record_publisher``, the
+    manifest names ``publisher`` before the commit, so the push carries it.
 
     Returns the pushed commit.
     """
     if snapshot:
-        return _push_snapshot(client, plugin_dir, publisher, name, platform)
+        return _push_snapshot(client, plugin_dir, publisher, name, platform, branch)
+    created = not git.in_repo(plugin_dir)
     git.ensure_repo(plugin_dir)
+    if created:
+        # Validation ran before this repository existed, so it could not list what is pushed.
+        instance_plugin.lint_pushed(plugin_dir, git.pushed_files(plugin_dir, snapshot=False))
+    require_no_ignored_python(plugin_dir)
     _require_package_at_repo_root(plugin_dir)
+    if record_publisher:
+        write_manifest_publisher(plugin_dir, publisher)
+        print(f"CANVAS_MANIFEST.json now names {publisher} as the publisher.")
     registered = client.register_plugin(publisher, name)
+    target, _ = _target_and_default_branch(registered, branch)
     git.connect_remote(plugin_dir, registered["git_url"], platform)
     git.commit_working_tree(plugin_dir, assume_yes=assume_yes)
-    branch = registered.get("default_branch") or "main"
-    git.push_head(plugin_dir, branch)
+    instance_plugin.check_unpushed_history(git.unpushed_history(plugin_dir))
+    git.push_head(plugin_dir, target)
     sha = git.head_sha(plugin_dir)
-    print(f"Pushed {name} {sha[:12]} to {branch} on Canvas Platform.")
+    print(f"Pushed {name} {sha[:12]} to {target} on Canvas Platform.")
     return sha
 
 
+_PLUGIN_EXAMPLE = "canvas-medical/scribe_core@2.0.0"
+_REF_PLUGIN_EXAMPLE = "canvas-medical/scribe_core"
+
+
+def _parse_plugin_name(value: str, spec: str, *, form: str, example: str) -> dict[str, str]:
+    """The ``name`` and optional ``publisher`` of a ``--plugin`` entry.
+
+    Args:
+        value (str): The ``--plugin`` value as written, for the refusal message.
+        spec (str): The ``[<publisher>/]<name>`` part of it.
+        form (str): How the entry is written, for the refusal message.
+        example (str): An entry written that way, for the refusal message.
+
+    Returns:
+        dict[str, str]: ``name``, plus ``publisher`` when one is written.
+    """
+    publisher: str
+    slash: str
+    name: str
+    publisher, slash, name = spec.rpartition("/")
+    valid_name: bool = bool(PLUGIN_NAME_PATTERN.match(name)) and len(name) <= PLUGIN_NAME_MAX_LENGTH
+    if not valid_name or (slash and (not publisher or "/" in publisher)):
+        raise typer.BadParameter(
+            f"--plugin '{value}' does not name a plugin. Write {form}, such as {example}, "
+            "where the name starts with a lowercase letter and holds only lowercase letters, "
+            f"digits and underscores, at most {PLUGIN_NAME_MAX_LENGTH} characters."
+        )
+    return {"name": name} | ({"publisher": publisher} if publisher else {})
+
+
+def _parse_ref_plugin(value: str, ref: str) -> dict[str, str]:
+    """The deployment entry for one ``--plugin [<publisher>/]<name>`` deployed at ``--ref``."""
+    form: str = "[<publisher>/]<name> with --ref"
+    if "@" in value:
+        raise typer.BadParameter(
+            f"--plugin '{value}' names a version, but --ref deploys every --plugin at that ref. "
+            f"Write {form}, such as {_REF_PLUGIN_EXAMPLE}, or leave out --ref to deploy "
+            "released versions."
+        )
+    return _parse_plugin_name(value, value, form=form, example=_REF_PLUGIN_EXAMPLE) | {"ref": ref}
+
+
+def _parse_released_plugin(value: str) -> dict[str, str]:
+    """The deployment entry for one ``--plugin [<publisher>/]<name>@<version>``."""
+    spec, at, version = value.rpartition("@")
+    if not at:
+        raise typer.BadParameter(
+            f"--plugin '{value}' names no version. Write [<publisher>/]<name>@<version>, "
+            f"such as {_PLUGIN_EXAMPLE}, or add --ref to deploy a pushed branch, tag or commit."
+        )
+    entry: dict[str, str] = _parse_plugin_name(
+        value, spec, form="[<publisher>/]<name>@<version>", example=_PLUGIN_EXAMPLE
+    )
+    normalized = normalized_version(version)
+    if normalized is None:
+        raise typer.BadParameter(
+            f"--plugin '{value}': '{version}' is not an exact version. --plugin deploys one "
+            f"released version, such as {_PLUGIN_EXAMPLE}, rather than a range."
+        )
+    if normalized != version:
+        raise typer.BadParameter(
+            f"--plugin '{value}': '{version}' is not written as an exact version; write it as "
+            f"'{normalized}'."
+        )
+    return entry | {"version": version}
+
+
+def _deploy_named(
+    plugins: list[str], instance: list[str], ref: str | None, *, assume_yes: bool
+) -> None:
+    """Deploy several plugins Canvas Platform holds together, in one deployment.
+
+    Args:
+        plugins (list[str]): The ``--plugin`` values.
+        instance (list[str]): The ``--instance`` slugs.
+        ref (str | None): The ``--ref`` every plugin deploys at; None deploys the released
+            version each ``--plugin`` names.
+        assume_yes (bool): Whether ``--yes`` was passed.
+    """
+    # Each plugin is its own repository on Canvas Platform, so a commit is in one at most.
+    if ref is not None and len(plugins) > 1 and _COMMIT_SHA.fullmatch(ref):
+        raise typer.BadParameter(
+            f"--ref {_short_ref(ref)} is a commit, and each plugin has its own repository on "
+            "Canvas Platform, so a commit names at most one plugin's revision. Deploy several "
+            "--plugin at a branch or tag they share, such as --ref main, or each at its own "
+            "commit."
+        )
+    entries: list[dict[str, str]] = [
+        _parse_released_plugin(value) if ref is None else _parse_ref_plugin(value, ref)
+        for value in plugins
+    ]
+    client = PlatformClient(auth.resolve_platform_url())
+    targets = _resolve_instances(client, instance, "deploy_plugin", verb="deploy plugins to")
+    described: str = ", ".join(_describe(entry) for entry in entries)
+    print(f"Deploying {described} to {', '.join(targets)}…")
+    _dispatch(
+        client,
+        "deploy",
+        entries,
+        targets,
+        what=f"Deploy of {described}",
+        assume_yes=assume_yes,
+    )
+
+
 def deploy(
-    plugin_dir: Path = typer.Argument(..., help="Path to the plugin package to deploy"),
+    plugin_dir: Path | None = typer.Argument(
+        None,
+        help="Path to the plugin package to deploy. Omit it when naming plugins with --plugin.",
+    ),
+    plugin: list[str] = typer.Option(
+        [],
+        "--plugin",
+        help=(
+            "Deploy a plugin already on Canvas Platform, written [<publisher>/]<name>@<version> "
+            "for a released version, with an exact version, without a plugin folder or a push "
+            "(repeatable). With --ref, write "
+            "[<publisher>/]<name> and every --plugin deploys at that ref. Every --plugin goes "
+            "out in one deployment."
+        ),
+    ),
     instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
     ref: str | None = typer.Option(
         None,
         "--ref",
-        help="Deploy a pushed branch, tag or commit as-is, without pushing.",
+        help=(
+            "Deploy a pushed branch, tag or full commit SHA as-is, without pushing. With "
+            "--plugin, every named plugin deploys at this ref, which is a branch or tag "
+            "when naming several, since a commit is in one plugin's repository."
+        ),
     ),
     no_push: bool = typer.Option(
         False, "--no-push", help="Deploy the pushed 'main' as-is, without pushing HEAD first."
     ),
     push_only: bool = typer.Option(
-        False, "--push-only", help="Push HEAD to 'main' without deploying it to any instance."
+        False,
+        "--push-only",
+        help="Push HEAD to 'main', or to the --branch branch, without deploying it to any instance.",
+    ),
+    branch: str | None = typer.Option(
+        None,
+        "--branch",
+        help=(
+            "Push HEAD to this branch on Canvas Platform instead of 'main', and deploy it. "
+            "Platform deploys a commit not on 'main' only to your organization's test instances."
+        ),
     ),
     snapshot: bool = typer.Option(
         False,
         "--snapshot",
         help=(
             "Push the committed contents of a plugin inside a larger repository, such as a "
-            "monorepo, as one new commit on 'main', leaving that repository's remotes alone."
+            "monorepo, as one new commit on 'main' or on the --branch branch, leaving that "
+            "repository's remotes alone."
         ),
     ),
     assume_yes: bool = typer.Option(
@@ -559,10 +1117,17 @@ def deploy(
 ) -> None:
     """Publish the plugin's code to Canvas Platform and deploy it.
 
-    The manifest `name` must be publisher-prefixed, `<your org prefix>__<package>`,
-    and the prefix decides which of your organizations publishes the plugin.
+    The manifest `name` is a plain package name: lowercase, at most 255 characters,
+    with an org prefix recommended. A name outside that rule deploys when Canvas Platform
+    holds a plugin of exactly that name you can see, under its publisher, and Platform
+    decides whether you may push and deploy it. Otherwise the publisher is the manifest
+    `publisher`, else your organization whose prefix the name carries, else the only
+    organization you can publish in, else, at a terminal, the organization you pick. A regular push records the pick in the manifest once the package is
+    accepted, so the push commits it; --ref, --no-push and --snapshot print the
+    manifest line to add instead.
 
-    Without --ref or --no-push, deploy registers the plugin, points the
+    Without --ref or --no-push, deploy first runs the same checks as `canvas
+    validate` and stops on a failure. It then registers the plugin, points the
     repository's `origin` at Canvas Platform with a credential helper, commits any
     uncommitted changes after you confirm, pushes HEAD to `main` and deploys that
     commit. A plugin that is not in a git repository yet is offered one.
@@ -584,7 +1149,71 @@ def deploy(
     counts as the last snapshot. It refuses when `main` has changes to the package,
     such as a catalog listing edited in Canvas Platform, that the snapshot would
     replace, and asks at a terminal instead.
+
+    With --branch, deploy pushes HEAD, or the snapshot commit, to that branch on
+    Canvas Platform rather than `main`, and deploys that commit. Platform deploys a
+    commit not on `main` only to your organization's test instances, and refuses
+    other instances with a message naming them. It combines with --push-only and
+    --snapshot, and is refused with --ref or --no-push and for `main` or the
+    plugin's default branch. A snapshot on a branch builds on that branch's tip when
+    it exists, and the checks against edits made in Canvas Platform and against
+    rolling back read that branch. Otherwise it builds on `main` and the checks read
+    `main`.
+
+    A manifest with `dependencies`, such as a bundle, deploys like any other
+    plugin: Canvas Platform resolves the dependencies, which their publishers have
+    already pushed, and installs them with it.
+
+    With --plugin, given once per plugin as `[<publisher>/]<name>@<version>` in
+    place of a plugin folder, deploy pushes nothing and creates one deployment of
+    those released versions, so plugins that have to move together, such as two
+    products moving to a new major version of a dependency they share, install
+    together. Each version is exact. Without a publisher, Canvas Platform finds the
+    plugin by name. --plugin takes no plugin folder, --no-push, --push-only,
+    --snapshot or --branch.
+
+    With --plugin and --ref, each --plugin is written `[<publisher>/]<name>` and every
+    named plugin deploys at that pushed branch or tag in one deployment, so
+    plugins pushed with --push-only go out together. A --plugin naming a version is
+    refused with --ref, and so is a full commit SHA --ref with more than one --plugin, since each
+    plugin has its own repository on Canvas Platform. Canvas Platform checks every
+    plugin's ref before deploying any, so one it cannot find refuses the whole
+    deployment. Once accepted, each plugin deploys on its own: a failure on one cancels
+    the plugins that depend on it and leaves the others deployed.
+
+    When Canvas Platform refuses a deploy because plugins already installed pin
+    another version of a dependency, and names releases that fit, deploy prints the
+    refusal and, at a terminal, for one plugin and without --yes, asks whether to
+    deploy them together.
     """
+    if ref is not None and not ref.strip():
+        raise typer.BadParameter(
+            "--ref is empty. Name the pushed branch, tag or commit to deploy, such as --ref main."
+        )
+    if plugin:
+        given = [
+            option
+            for option, used in (
+                ("a plugin folder", plugin_dir is not None),
+                ("--no-push", no_push),
+                ("--push-only", push_only),
+                ("--snapshot", snapshot),
+                ("--branch", branch is not None),
+            )
+            if used
+        ]
+        if given:
+            raise typer.BadParameter(
+                "--plugin deploys what Canvas Platform already holds, without pushing, so it "
+                f"takes no {' or '.join(given)}."
+            )
+        _deploy_named(plugin, instance, ref, assume_yes=assume_yes)
+        return
+    if plugin_dir is None:
+        raise typer.BadParameter(
+            "Name the plugin folder to deploy, or name released plugins with "
+            f"--plugin, such as --plugin {_PLUGIN_EXAMPLE}."
+        )
     if push_only and (instance or ref is not None or no_push):
         raise typer.BadParameter(
             "--push-only pushes without deploying, so it takes no --instance, --ref or --no-push."
@@ -593,38 +1222,76 @@ def deploy(
         raise typer.BadParameter(
             "--snapshot pushes a new commit, so it takes no --ref or --no-push."
         )
+    if branch is not None and (ref is not None or no_push):
+        raise typer.BadParameter(
+            "--branch pushes HEAD to a branch, so it takes no --ref or --no-push."
+        )
     if not plugin_dir.is_dir():
         raise typer.BadParameter(f"Plugin '{plugin_dir}' needs to be a valid directory")
+    if branch is not None:
+        _require_branch_name(plugin_dir, branch)
     name = manifest_name(plugin_dir)
-    require_prefixed_name(name)
+    platform = auth.resolve_platform_url()
+    client = PlatformClient(platform)
+    # A legacy name Platform holds a plugin of for the person deploys as is: on an
+    # instance a rename is a new plugin.
+    held: str | None = (
+        None
+        if len(name) > PLUGIN_NAME_MAX_LENGTH or PLUGIN_NAME_PATTERN.fullmatch(name)
+        else _legacy_publisher(client, name, manifest_publisher(plugin_dir))
+    )
+    if held is None:
+        require_valid_name(name)
     pushing = ref is None and not no_push
     if pushing:
         require_folder_matches_name(plugin_dir, name)
+        instance_plugin.validate_pushed(plugin_dir, git.pushed_files(plugin_dir, snapshot=snapshot))
 
-    platform = auth.resolve_platform_url()
-    client = PlatformClient(platform)
-    publisher = _publisher(client, name, pushing=pushing)
+    publisher, picked = _publisher(
+        client,
+        plugin_dir,
+        name,
+        pushing=pushing,
+        records=pushing and not snapshot,
+        held=held,
+    )
     if push_only:
         sha = _push(
-            client, plugin_dir, publisher, name, platform, assume_yes=assume_yes, snapshot=snapshot
+            client,
+            plugin_dir,
+            publisher,
+            name,
+            platform,
+            assume_yes=assume_yes,
+            snapshot=snapshot,
+            branch=branch,
+            record_publisher=picked,
         )
-        print(f"To install this commit on an instance: canvas deploy {plugin_dir} --ref {sha[:12]}")
+        print(f"To install this commit on an instance: canvas deploy {plugin_dir} --ref {sha}")
         return
 
     # Resolved before pushing, so a deploy with no clear target moves nothing.
     targets = _resolve_instances(client, instance, "deploy_plugin", verb="deploy plugins to")
     if pushing:
         deploy_ref = _push(
-            client, plugin_dir, publisher, name, platform, assume_yes=assume_yes, snapshot=snapshot
+            client,
+            plugin_dir,
+            publisher,
+            name,
+            platform,
+            assume_yes=assume_yes,
+            snapshot=snapshot,
+            branch=branch,
+            record_publisher=picked,
         )
     else:
         deploy_ref = ref or "main"
 
-    print(f"Deploying {name}@{deploy_ref[:12]} to {', '.join(targets)}…")
+    print(f"Deploying {name}@{_short_ref(deploy_ref)} to {', '.join(targets)}…")
     _dispatch(
         client,
         "deploy",
-        [{"name": name, "ref": deploy_ref}],
+        [{"name": name, "ref": deploy_ref, "publisher": publisher}],
         targets,
         what=f"Deploy of {name}",
         assume_yes=assume_yes,
@@ -635,17 +1302,25 @@ def deploy(
 
 
 def clone(
-    name: str = typer.Argument(..., help="Name of the plugin to clone, e.g. acme__intake"),
+    name: str = typer.Argument(..., help="Name of the plugin to clone, e.g. intake"),
     directory: Path | None = typer.Argument(
         None, help="Where to clone it [default: a directory named after the plugin]"
+    ),
+    publisher: str | None = typer.Option(
+        None,
+        "--publisher",
+        help="Organization slug that publishes the plugin, when two publishers share the name",
     ),
 ) -> None:
     """Clone a plugin's repository from Canvas Platform, ready to deploy."""
     platform = auth.resolve_platform_url()
     client = PlatformClient(platform)
-    plugin = client.plugin(name)
+    plugin = client.plugin(name, publisher)
     if plugin is None:
-        raise typer.BadParameter(f"Canvas Platform has no plugin named '{name}' that you can see.")
+        by: str = f" published by '{publisher}'" if publisher else ""
+        raise typer.BadParameter(
+            f"Canvas Platform has no plugin named '{name}'{by} that you can see."
+        )
     destination = directory or Path(name)
     if destination.exists():
         raise typer.BadParameter(f"'{destination}' already exists.")
@@ -673,7 +1348,12 @@ def _choose_organization(
         return organizations[0]
     print("Which organization publishes this plugin?")
     for number, organization in enumerate(organizations, start=1):
-        print(f"  {number}. {organization.get('name')} (prefix {organization['plugin_prefix']}__)")
+        prefix: str = (
+            f" (prefix {organization['plugin_prefix']}__)"
+            if organization.get("plugin_prefix")
+            else ""
+        )
+        print(f"  {number}. {organization.get('name') or organization['slug']}{prefix}")
     choice: int = typer.prompt("Organization", type=click.IntRange(1, len(organizations)))
     return organizations[choice - 1]
 
@@ -698,17 +1378,17 @@ def init(
 ) -> None:
     """Create a new plugin.
 
-    Signed in to Canvas Platform, the plugin is named `<your org prefix>__<package>`,
-    registered with platform, and given a git repository whose `origin` is
-    platform. Signed out, it is scaffolded with the name you give.
+    Signed in to Canvas Platform, the plugin is named `<your org prefix>__<package>` as a
+    recommended convention, its manifest records the publisher, and it is registered
+    with platform and given a git repository whose `origin` is platform. Signed out,
+    it is scaffolded with the name you give.
     """
     platform = auth.resolve_platform_url()
     if auth.stored_tokens(platform) is None:
         print(
             f"You are not signed in to Canvas Platform at {platform}, so this plugin is "
-            "scaffolded without a publisher prefix, registration or git repository, and "
-            "`canvas deploy` refuses it. For a plugin you can deploy, run `canvas login`, "
-            "then `canvas init` again."
+            "scaffolded without registration or a git repository. Running `canvas login` "
+            "then `canvas init` gives a registered plugin."
         )
         instance_plugin.scaffold(plugin_type)
         return
@@ -722,7 +1402,9 @@ def init(
     if not publishers:
         print(
             "None of your organizations on Canvas Platform lets you push plugin code, so "
-            "this plugin is scaffolded without a publisher prefix and is not registered."
+            "this plugin is scaffolded without registration or a git repository. Once an "
+            "organization admin gives you the Plugin developer role, `canvas login` then "
+            "`canvas init` gives a registered plugin."
         )
         instance_plugin.scaffold(plugin_type)
         return
@@ -732,12 +1414,14 @@ def init(
     project_dir = instance_plugin.scaffold(plugin_type, prefix=chosen["plugin_prefix"])
     package_dir = _package_dir(project_dir)
     name = manifest_name(package_dir)
-    if not PLUGIN_NAME_PATTERN.match(name):
+    try:
+        require_valid_name(name)
+    except typer.BadParameter as exc:
         raise typer.BadParameter(
-            f"The scaffolded name '{name}' is not a valid plugin name: after the prefix it "
-            "must start with a letter and hold only lowercase letters, digits and "
-            "underscores. Rename the package and its manifest `name`, then run `canvas deploy`."
-        )
+            f"The scaffolded name '{name}' is not a valid plugin name. {exc.message} "
+            "Then run `canvas deploy`."
+        ) from exc
+    write_manifest_publisher(package_dir, chosen["slug"])
 
     registered = client.register_plugin(chosen["slug"], name)
     print(f"Registered {name} with Canvas Platform.")
@@ -753,22 +1437,187 @@ def init(
 # -- config and uninstall ----------------------------------------------------
 
 
-def _managed(name: str) -> tuple[PlatformClient, dict[str, Any]] | None:
-    """Platform's record of ``name`` when platform manages it, else None.
+def _managed(
+    name: str,
+    instances: list[str],
+    host: str | None,
+    command: str,
+) -> tuple[PlatformClient, dict[str, Any]] | None:
+    """Platform's record of ``name`` when the command goes through platform, else None.
 
-    A plugin platform manages has a publisher-prefixed name and answers
-    ``GET /api/v1/plugins/<name>``. Without a platform session there is no way
-    to ask, so the plugin is treated as one the instance manages; the instance
-    then refuses a write to a platform-managed plugin and says so.
+    When every named target is localhost or another host that is not a Canvas instance,
+    which platform can never manage, the answer is None without asking platform, and no
+    deprecation notice prints, since `canvas login` cannot serve those hosts. With no
+    ``--instance`` or ``--host``, the target is credentials.ini's default host, so a
+    default that is not a Canvas instance gets the same answer. Otherwise, signed in, a
+    plugin platform manages for the person (see ``_managed_record``) goes through platform, each
+    ``--instance`` must be one platform manages for the person, and any other plugin
+    aimed at a Canvas instance, or named with no ``--instance``, ``--host`` or
+    credentials.ini default, is refused with the way to sign out, led by Platform's
+    sentence naming the publishers when several share the name (plus a hint to pass
+    ``--instance`` when none was given); with no ``--instance``
+    or ``--host`` and no credentials.ini default, or a default that is a Canvas instance,
+    platform is asked first. Signed out, the answer is None: the caller uses
+    credentials.ini, and the deprecation notice for ``command`` is printed when the
+    credentials.ini target is a Canvas instance.
+
+    Args:
+        name (str): The plugin name.
+        instances (list[str]): The ``--instance`` slugs.
+        host (str | None): The ``--host`` option.
+        command (str): The command as typed after ``canvas``, for the deprecation notice.
+
+    Returns:
+        tuple[PlatformClient, dict[str, Any]] | None: The client and plugin record, or None
+            for credentials.ini.
+
+    Raises:
+        click.ClickException: Signed in, and platform does not manage the plugin or an
+            ``--instance``. When several publishers share the name and none could be chosen,
+            the message is Platform's sentence naming them, without its ask for a publisher
+            (an option these commands lack), then "Canvas Platform could not
+            choose one by the install on <slugs>." (the ``--instance`` slugs that answered
+            ambiguously), or a hint to pass ``--instance`` when none was given. Each
+            ``--instance`` is checked with ``require_managed`` before that cause is shown,
+            so an instance the person cannot use is named first.
+        typer.BadParameter: The ``--instance`` slugs' plugins have different publishers.
     """
-    if not PLUGIN_NAME_PATTERN.match(name):
+    if (instances or host) and all(
+        instance_slug(url) is None for url in _direct_hosts(instances, host)
+    ):
         return None
+    if not (instances or host):
+        default: str | None = configured_default_host()
+        if default is not None and instance_slug(default) is None:
+            return None
     platform = auth.resolve_platform_url()
-    if auth.stored_tokens(platform) is None:
+    if auth.stored_tokens(platform) is not None:
+        # With no --instance or --host and a credentials.ini default that is a Canvas
+        # instance (or none at all), platform chooses the targets from the plugin's
+        # installs, so it is asked first.
+        client = PlatformClient(platform)
+        plugin = _managed_record(client, name, instances)
+        if isinstance(plugin, dict):
+            for slug in dict.fromkeys(instances):
+                require_managed(client, slug)
+            return client, plugin
+        cause: str = f"Canvas Platform does not manage {name}."
+        if isinstance(plugin, tuple):
+            error, answered = plugin
+            # An instance the person cannot use is the more useful refusal than the
+            # publisher sentence Platform gives for it.
+            for slug in dict.fromkeys(instances):
+                require_managed(client, slug)
+            # Platform's sentence names the publishers, then asks for a publisher, which
+            # only `canvas clone` takes, so the ask is cut and the --instance advice follows.
+            cause = error.message.split(" Name the publisher", 1)[0]
+            if instances:
+                named: str = ", ".join(answered[:-1])
+                named = f"{named} and {answered[-1]}" if named else answered[-1]
+                cause += f" Canvas Platform could not choose one by the install on {named}."
+            else:
+                cause += " Name an instance with --instance to choose the one installed there."
+        if not (instances or host) and configured_default_host() is None:
+            raise refuse_unmanaged(cause, name)
+        if any(instance_slug(url) is not None for url in _direct_hosts(instances, host)):
+            raise refuse_unmanaged(cause, name)
+    print_credentials_ini_deprecation(command)
+    return None
+
+
+def _managed_record(
+    client: PlatformClient, name: str, instances: list[str]
+) -> dict[str, Any] | tuple[PlatformError, list[str]] | None:
+    """Platform's record of ``name`` when it manages it for the person, or its 409 ``ambiguous``.
+
+    The result is the record when Platform manages the plugin for the person; the 409
+    ``ambiguous`` error, with the instances that answered it, when Platform cannot choose one
+    publisher; else None.
+
+    With no ``--instance`` Platform is asked once for the bare name. With ``--instance`` it is
+    asked once per distinct slug, so several publishers that share the name are told apart by
+    the install on each instance. An instance can hold a plugin of that name from a direct
+    ``canvas install`` while another organization publishes one of that name on Platform, and
+    Platform does not tie a name's prefix to a publisher, so the record counts only when one of
+    the person's organizations publishes it, which Platform prefers when several share the
+    name, or when the name carries its publisher's prefix (the slug lowercased, ``-`` to
+    ``_``, then ``__``). A Canvas employee reaches every organization, so for one the record
+    always counts, and Platform's capability check on each request decides what the command
+    may do.
+
+    Args:
+        client (PlatformClient): The signed-in platform client.
+        name (str): The plugin name.
+        instances (list[str]): The ``--instance`` slugs.
+
+    Returns:
+        dict[str, Any] | tuple[PlatformError, list[str]] | None: The plugin record; the first
+            409 ``ambiguous`` Platform answered (several publishers, none chosen), whose message
+            names them, with every instance slug that got one; or None when Platform does not
+            manage it for the person.
+
+    Raises:
+        PlatformError: Platform refused a lookup for a reason other than ``ambiguous`` (for
+            example a 403 ``out_of_scope`` for an ``--instance`` the token cannot act on).
+        click.ClickException: The instances' plugins have different publishers and an
+            ``--instance`` is not one platform manages for the person.
+        typer.BadParameter: The instances' plugins have different publishers, and each
+            ``--instance`` is one platform manages for the person.
+    """
+    slugs: list[str | None] = list(dict.fromkeys(instances)) or [None]
+    records: dict[str | None, dict[str, Any]] = {}
+    ambiguous: PlatformError | None = None
+    answered: list[str] = []
+    for slug in slugs:
+        try:
+            found: dict[str, Any] | None = client.plugin(name, instance=slug)
+        except PlatformError as error:
+            if error.code != "ambiguous":
+                raise
+            ambiguous = ambiguous or error
+            if slug is not None:
+                answered.append(slug)
+            continue
+        if found is not None:
+            records[slug] = found
+    if ambiguous is not None:
+        return ambiguous, answered
+    if not records:
         return None
-    client = PlatformClient(platform)
-    plugin = client.plugin(name)
-    return (client, plugin) if plugin is not None else None
+    publishers: dict[str | None, str] = {
+        slug: _record_publisher(record) or "" for slug, record in records.items()
+    }
+    if len(set(publishers.values())) > 1:
+        # A mistyped instance beside a real one resolves to a different record, so each
+        # instance must be the person's before the publishers are compared.
+        for slug in records:
+            if slug is not None:
+                require_managed(client, slug)
+        each: str = " and ".join(f"on {slug} is {pub}'s" for slug, pub in publishers.items())
+        raise typer.BadParameter(
+            f"{name} {each}; run the command once per publisher, with one --instance each."
+        )
+    plugin: dict[str, Any] = next(iter(records.values()))
+    publisher: str = _record_publisher(plugin) or ""
+    if publisher and name.startswith(f"{publisher.lower().replace('-', '_')}__"):
+        return plugin
+    me: dict[str, Any] = client.me()
+    if me.get("canvas_employee"):
+        return plugin
+    yours: set[str] = {str(o["slug"]) for o in me.get("organizations", [])}
+    return plugin if publisher in yours else None
+
+
+def _record_publisher(plugin: dict[str, Any]) -> str | None:
+    """The publisher slug Platform gave for a managed plugin, or None when it named none."""
+    publisher: Any = plugin.get("publisher")
+    return str(publisher) if publisher else None
+
+
+def _entry(name: str, plugin: dict[str, Any]) -> dict[str, str]:
+    """The deployment entry for a managed plugin, naming its publisher when Platform gave one."""
+    publisher: str | None = _record_publisher(plugin)
+    return {"name": name} | ({"publisher": publisher} if publisher else {})
 
 
 def _direct_hosts(instances: list[str], host: str | None) -> list[str]:
@@ -816,16 +1665,23 @@ def set_variables(
     ),
     instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
     host: str | None = typer.Option(None, "--host", help="Canvas instance URL or name"),
+    no_deploy: bool = typer.Option(
+        False,
+        "--no-deploy",
+        help="Store the values without a configure deployment; they apply on the plugin's next deploy.",
+    ),
 ) -> None:
     """Set a plugin's variables.
 
     For a plugin Canvas Platform manages, the values are stored in platform and a
-    configure deployment brings them to the running plugin. A variable's
-    sensitivity comes from the manifest; --secret and --variable say it for a key
-    no revision declares. Without --instance, the only instance the plugin is
-    installed on that you can configure is targeted.
+    configure deployment brings them to the running plugin. With --no-deploy the
+    values are stored and no deployment starts, so they apply on the plugin's next
+    deploy. A variable's sensitivity comes from the manifest; --secret and
+    --variable say it for a key no revision declares. Without --instance, the only
+    instance the plugin is installed on that you can configure is targeted.
 
-    For any other plugin, the values are written to the instance directly.
+    For any other plugin, the values are written to the instance directly, and
+    --no-deploy is refused.
     """
     parsed: list[tuple[str, str, bool | None]] = [
         *((*_parse_pair(item), None) for item in variables or []),
@@ -837,8 +1693,13 @@ def set_variables(
             "Provide at least one variable: KEY=value, --secret KEY=value, or --variable KEY=value."
         )
 
-    managed = _managed(plugin_name)
+    managed = _managed(plugin_name, instance, host, "config set")
     if managed is None:
+        if no_deploy:
+            raise typer.BadParameter(
+                f"'{plugin_name}' is not managed by Canvas Platform, so its values are written "
+                "to the instance directly and take effect at once; leave out --no-deploy."
+            )
         pairs = [f"{key}={value}" for key, value, _ in parsed]
         for url in _direct_hosts(instance, host):
             instance_plugin.update(
@@ -857,12 +1718,15 @@ def set_variables(
     )
     for slug in targets:
         for key, value, sensitive in parsed:
-            client.set_variable(slug, plugin_name, key, value, sensitive)
+            client.set_variable(slug, plugin_name, key, value, sensitive, _record_publisher(plugin))
     print(f"Stored {len(parsed)} value(s) for {plugin_name} on {', '.join(targets)}.")
+    if no_deploy:
+        print(f"They apply on {plugin_name}'s next deploy.")
+        return
     _dispatch(
         client,
         "configure",
-        [{"name": plugin_name}],
+        [_entry(plugin_name, plugin)],
         targets,
         what=f"Configuring {plugin_name}",
     )
@@ -880,7 +1744,7 @@ def unset_variables(
     configure deployment removes them from the running plugin. For any other
     plugin, each value is set to empty on the instance directly.
     """
-    managed = _managed(plugin_name)
+    managed = _managed(plugin_name, instance, host, "config unset")
     if managed is None:
         for url in _direct_hosts(instance, host):
             instance_plugin.update(
@@ -903,15 +1767,122 @@ def unset_variables(
     )
     for slug in targets:
         for key in keys:
-            client.clear_variable(slug, plugin_name, key)
+            client.clear_variable(slug, plugin_name, key, _record_publisher(plugin))
     print(f"Cleared {len(keys)} value(s) for {plugin_name} on {', '.join(targets)}.")
     _dispatch(
         client,
         "configure",
-        [{"name": plugin_name}],
+        [_entry(plugin_name, plugin)],
         targets,
         what=f"Configuring {plugin_name}",
     )
+
+
+def _switch(plugin_name: str, instance: list[str], host: str | None, *, action: str) -> None:
+    """Enable or disable ``plugin_name`` through platform, or on the instance directly.
+
+    Args:
+        plugin_name (str): The plugin to switch.
+        instance (list[str]): The ``--instance`` slugs; empty targets the only instance the
+            plugin is installed on that the person can deploy to.
+        host (str | None): The ``--host`` for a plugin platform does not manage.
+        action (str): ``enable`` or ``disable``.
+    """
+    managed = _managed(plugin_name, instance, host, action)
+    if managed is None:
+        direct = instance_plugin.enable if action == "enable" else instance_plugin.disable
+        for url in _direct_hosts(instance, host):
+            direct(name=plugin_name, host=url)
+        return
+
+    _refuse_host_for_managed(plugin_name, host)
+    client, plugin = managed
+    verb = "Enabling" if action == "enable" else "Disabling"
+    targets = _resolve_instances(
+        client,
+        instance,
+        "deploy_plugin",
+        verb=f"{action} {plugin_name} on",
+        among=_installed_on(plugin),
+    )
+    _dispatch(
+        client,
+        action,
+        [_entry(plugin_name, plugin)],
+        targets,
+        what=f"{verb} {plugin_name}",
+    )
+
+
+def enable(
+    plugin_name: str = typer.Argument(..., help="Plugin name to enable"),
+    instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
+    host: str | None = typer.Option(None, "--host", help="Canvas instance URL or name"),
+) -> None:
+    """Enable a plugin.
+
+    For a plugin Canvas Platform manages, an enable deployment switches it on at each
+    --instance. Without --instance, the only instance the plugin is installed on that
+    you can deploy to is targeted. For any other plugin, it is enabled on the instance
+    directly.
+    """
+    _switch(plugin_name, instance, host, action="enable")
+
+
+def disable(
+    plugin_name: str = typer.Argument(..., help="Plugin name to disable"),
+    instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
+    host: str | None = typer.Option(None, "--host", help="Canvas instance URL or name"),
+) -> None:
+    """Disable a plugin.
+
+    For a plugin Canvas Platform manages, a disable deployment switches it off at each
+    --instance. Without --instance, the only instance the plugin is installed on that
+    you can deploy to is targeted. For any other plugin, it is disabled on the instance
+    directly.
+    """
+    _switch(plugin_name, instance, host, action="disable")
+
+
+def list_variables(
+    plugin_name: str = typer.Argument(..., help="Plugin name to list variables for"),
+    instance: list[str] = typer.Option([], "--instance", help=_INSTANCE_HELP),
+    host: str | None = typer.Option(None, "--host", help="Canvas instance URL or name"),
+) -> None:
+    """List a plugin's variables and whether each is set.
+
+    For a plugin Canvas Platform manages, the keys come from platform. Without
+    --instance, the only instance the plugin is installed on is used. Values are never
+    printed. For any other plugin, the variables are read from the instance directly.
+    """
+    managed = _managed(plugin_name, instance, host, "config list")
+    if managed is None:
+        for url in _direct_hosts(instance, host):
+            instance_plugin.list_secrets(plugin=plugin_name, host=url)
+        return
+
+    _refuse_host_for_managed(plugin_name, host)
+    client, plugin = managed
+    if instance:
+        targets = list(dict.fromkeys(instance))
+    else:
+        installed = sorted(_installed_on(plugin))
+        if len(installed) != 1:
+            where = f" It is installed on: {', '.join(installed)}." if installed else ""
+            raise typer.BadParameter(
+                f"Name the instance to list {plugin_name}'s variables on with --instance.{where}"
+            )
+        targets = installed
+    for slug in targets:
+        if len(targets) > 1:
+            print(f"{slug}:")
+        variables = client.variables(slug, plugin_name, _record_publisher(plugin))
+        if not variables:
+            print("No variables configured.")
+        for variable in variables:
+            display = "[set]" if variable.get("set") else "[not set]"
+            annotation = "  (sensitive)" if variable.get("sensitive") else ""
+            print(f"  {variable['key']} = {display}{annotation}")
 
 
 def uninstall(
@@ -931,7 +1902,7 @@ def uninstall(
     each --instance, which is required. For any other plugin, it is removed from
     the instance directly.
     """
-    managed = _managed(plugin_name)
+    managed = _managed(plugin_name, instance, host, "uninstall")
     if managed is None:
         for url in _direct_hosts(instance, host):
             instance_plugin.uninstall(name=plugin_name, force=force, host=url)
@@ -950,7 +1921,7 @@ def uninstall(
     _dispatch(
         client,
         "uninstall",
-        [{"name": plugin_name}],
+        [_entry(plugin_name, plugin)],
         targets,
         what=f"Uninstall of {plugin_name}",
     )

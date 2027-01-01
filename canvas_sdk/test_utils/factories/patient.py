@@ -5,7 +5,18 @@ from factory.fuzzy import FuzzyDate
 
 from canvas_sdk.test_utils.factories.facility import FacilityFactory
 from canvas_sdk.test_utils.factories.user import CanvasUserFactory
-from canvas_sdk.v1.data import Patient, PatientAddress, PatientFacilityAddress, PatientPhoto
+from canvas_sdk.v1.data import (
+    Patient,
+    PatientAddress,
+    PatientContactPerson,
+    PatientContactPoint,
+    PatientFacilityAddress,
+    PatientKnownLocation,
+    PatientParentGuardian,
+    PatientPhoto,
+    PatientTribalAffiliationCoding,
+)
+from canvas_sdk.v1.data.common import ContactPointState, ContactPointSystem, ContactPointUse
 
 
 class PatientAddressFactory(factory.django.DjangoModelFactory[PatientAddress]):
@@ -59,3 +70,69 @@ class PatientFacilityAddressFactory(factory.django.DjangoModelFactory[PatientFac
     facility = factory.SubFactory(FacilityFactory)
     patient = factory.SubFactory(PatientFactory)
     room_number = factory.Faker("building_number")
+
+
+class PatientContactPersonFactory(factory.django.DjangoModelFactory[PatientContactPerson]):
+    """Factory for creating one of a patient's contacts."""
+
+    class Meta:
+        model = PatientContactPerson
+
+    patient = factory.SubFactory(PatientFactory)
+    name = factory.Faker("name")
+    email = factory.Faker("email")
+
+
+class PatientContactPointFactory(factory.django.DjangoModelFactory[PatientContactPoint]):
+    """Factory for creating a verified, consented phone number for a patient."""
+
+    class Meta:
+        model = PatientContactPoint
+
+    patient = factory.SubFactory(PatientFactory)
+    system = ContactPointSystem.PHONE
+    value = "5555550100"
+    use = ContactPointUse.MOBILE
+    use_notes = ""
+    rank = 1
+    state = ContactPointState.ACTIVE
+    has_consent = True
+    last_verified = factory.LazyFunction(lambda: datetime.datetime.now(datetime.UTC))
+    verification_token = ""
+    opted_out = False
+
+
+class PatientKnownLocationFactory(factory.django.DjangoModelFactory[PatientKnownLocation]):
+    """Factory for creating a PatientKnownLocation."""
+
+    class Meta:
+        model = PatientKnownLocation
+
+    patient = factory.SubFactory(PatientFactory)
+    originator = factory.SubFactory(CanvasUserFactory)
+    known_location = factory.Faker("street_address")
+
+
+class PatientParentGuardianFactory(factory.django.DjangoModelFactory[PatientParentGuardian]):
+    """Factory for creating a PatientParentGuardian."""
+
+    class Meta:
+        model = PatientParentGuardian
+
+    patient = factory.SubFactory(PatientFactory)
+    first_name = factory.Faker("first_name")
+    last_name = factory.Faker("last_name")
+
+
+class PatientTribalAffiliationCodingFactory(
+    factory.django.DjangoModelFactory[PatientTribalAffiliationCoding]
+):
+    """Factory for creating a PatientTribalAffiliationCoding."""
+
+    class Meta:
+        model = PatientTribalAffiliationCoding
+
+    patient = factory.SubFactory(PatientFactory)
+    system = "http://terminology.hl7.org/CodeSystem/v3-TribalEntityUS"
+    code = "40"
+    display = "Cherokee Nation"

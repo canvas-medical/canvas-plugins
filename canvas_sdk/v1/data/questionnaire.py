@@ -1,5 +1,5 @@
 from collections.abc import Container
-from typing import cast
+from typing import Self, cast
 
 from django.db import models
 from django.db.models import Q
@@ -10,10 +10,39 @@ from canvas_sdk.v1.data.base import (
     CommittableQuerySetMixin,
     ForPatientQuerySetMixin,
     IdentifiableModel,
+    Model,
     TimestampedModel,
     ValueSetLookupByNameQuerySet,
     ValueSetLookupByNameQuerySetMixin,
 )
+
+
+class QuestionnaireStatus(models.TextChoices):
+    """Active status of questionnaire catalog rows."""
+
+    ACTIVE = "AC", "Active"
+    INACTIVE = "IN", "Inactive"
+
+
+class QuestionnaireUseCase(models.TextChoices):
+    """Where a questionnaire or interview template is used in charting."""
+
+    QUESTIONNAIRE = "QUES", "Questionnaire"
+    REVIEW_OF_SYSTEMS = "ROS", "Review of Systems"
+    PHYSICAL_EXAM = "EXAM", "Physical Exam"
+    STRUCTURED_ASSESSMENT = "SA", "Structured Assessment"
+
+
+class QuestionnaireSource(models.TextChoices):
+    """How a questionnaire was created."""
+
+    PLUGIN_YAML = "plugin_yaml", "Plugin manifest YAML"
+    SDK_EFFECT = "sdk_effect", "SDK CreateQuestionnaire effect"
+    QUESTIONNAIRE_BUILDER = "questionnaire_builder", "Questionnaire Builder"
+    GOOGLE_SHEET = "google_sheet", "Google Sheet loader"
+    PROMOTION = "promotion", "Configuration promotion"
+    CANVAS_INTERNAL = "canvas_internal", "Canvas internal"
+    UNKNOWN = "unknown", "Unknown"
 
 
 class ResponseOptionSet(TimestampedModel):
@@ -119,6 +148,8 @@ class Questionnaire(TimestampedModel, IdentifiableModel):
     questions = models.ManyToManyField(Question, through="v1.QuestionnaireQuestionMap")
     use_in_shx = models.BooleanField()
     carry_forward = models.TextField()
+    plugin_name = models.CharField(max_length=256)
+    source = models.CharField(max_length=32, choices=QuestionnaireSource.choices)
 
 
 class QuestionnaireQuestionMap(TimestampedModel):
@@ -177,11 +208,18 @@ class Interview(TimestampedModel, IdentifiableModel):
     )
     note_id = models.BigIntegerField()
     appointment_id = models.BigIntegerField()
+    assessment = models.ForeignKey(
+        "v1.Assessment",
+        on_delete=models.DO_NOTHING,
+        related_name="linked_interviews",
+        null=True,
+    )
     questionnaires = models.ManyToManyField(
         Questionnaire,
         through="v1.InterviewQuestionnaireMap",
     )
     progress_status = models.CharField(max_length=3)
+    skipped_questions = models.ManyToManyField(Question, through="v1.InterviewSkippedQuestion")
 
 
 class InterviewQuestionnaireMap(TimestampedModel):
@@ -193,6 +231,16 @@ class InterviewQuestionnaireMap(TimestampedModel):
     status = models.CharField(max_length=2)
     interview = models.ForeignKey(Interview, on_delete=models.DO_NOTHING, null=True)
     questionnaire = models.ForeignKey(Questionnaire, on_delete=models.DO_NOTHING, null=True)
+
+
+class InterviewSkippedQuestion(Model):
+    """M2M for Interview -> Questions skipped in it."""
+
+    class Meta:
+        db_table = "canvas_sdk_data_api_interview_skipped_questions_001"
+
+    interview = models.ForeignKey(Interview, on_delete=models.DO_NOTHING, related_name="+")
+    question = models.ForeignKey(Question, on_delete=models.DO_NOTHING, related_name="+")
 
 
 class InterviewQuestionResponse(TimestampedModel):
@@ -221,7 +269,71 @@ class InterviewQuestionResponse(TimestampedModel):
     comment = models.CharField(max_length=1024)
 
 
+class QuestionnaireItemGroup(TimestampedModel, IdentifiableModel):
+    """A group of items in a questionnaire, nested under another group or a question."""
+
+    class Meta:
+        db_table = "canvas_sdk_data_api_questionnaireitemgroup_001"
+
+    questionnaire = models.ForeignKey(
+        Questionnaire, on_delete=models.DO_NOTHING, related_name="item_groups"
+    )
+    parent_group = models.ForeignKey(
+        "self", on_delete=models.DO_NOTHING, null=True, related_name="child_item_groups"
+    )
+    parent_question_map = models.ForeignKey(
+        QuestionnaireQuestionMap,
+        on_delete=models.DO_NOTHING,
+        null=True,
+        related_name="child_item_groups",
+    )
+    ordering = models.PositiveIntegerField()
+
+
+class QuestionnaireResultQuerySet(BaseQuerySet):
+    """QuestionnaireResultQuerySet."""
+
+    def committed(self) -> Self:
+        """Return results whose interview is committed and not entered in error."""
+        return self.filter(
+            interview__committer__isnull=False, interview__entered_in_error__isnull=True
+        )
+
+
+class QuestionnaireResult(TimestampedModel):
+    """A questionnaire's scored result in an interview."""
+
+    class Meta:
+        db_table = "canvas_sdk_data_api_questionnaireresult_001"
+
+    objects = cast(
+        QuestionnaireResultQuerySet,
+        models.Manager.from_queryset(QuestionnaireResultQuerySet)(),
+    )
+
+    interview = models.ForeignKey(
+        Interview, on_delete=models.DO_NOTHING, related_name="questionnaire_results"
+    )
+    questionnaire = models.ForeignKey(
+        Questionnaire, on_delete=models.DO_NOTHING, related_name="questionnaire_results"
+    )
+    patient = models.ForeignKey(
+        "v1.Patient", on_delete=models.DO_NOTHING, related_name="questionnaire_results"
+    )
+    score = models.FloatField(null=True)
+    abnormal = models.BooleanField()
+    narrative = models.CharField(max_length=1256)
+    code_system = models.CharField(max_length=100)
+    code = models.CharField(max_length=100)
+
+
 __exports__ = (
+    "QuestionnaireStatus",
+    "QuestionnaireUseCase",
+    "QuestionnaireSource",
+    "QuestionnaireItemGroup",
+    "QuestionnaireResult",
+    "QuestionnaireResultQuerySet",
     "ResponseOptionSet",
     "ResponseOption",
     "Question",
@@ -232,4 +344,5 @@ __exports__ = (
     "Interview",
     "InterviewQuestionnaireMap",
     "InterviewQuestionResponse",
+    "InterviewSkippedQuestion",
 )

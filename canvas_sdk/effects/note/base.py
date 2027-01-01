@@ -100,7 +100,7 @@ class NoteOrAppointmentABC(TrackableFieldsModel, ABC):
             errors.append(
                 self._create_error_detail(
                     "value",
-                    "Provider with ID {self.provider_id} does not exist.",
+                    f"Provider with ID {self.provider_id} does not exist.",
                     self.provider_id,
                 )
             )
@@ -241,7 +241,7 @@ class AppointmentABC(NoteOrAppointmentABC, ABC):
 
     def reschedule(self) -> Effect:
         """Send a RESCHEDULE effect for the appointment."""
-        self._validate_before_effect("update")
+        self._validate_before_effect("reschedule")
 
         # Check if any fields were actually modified
         if self._dirty_keys == {"instance_id"}:

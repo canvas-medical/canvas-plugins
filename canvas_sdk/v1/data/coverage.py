@@ -49,6 +49,10 @@ class CoverageType(models.TextChoices):
     TRICARE = "champus", "Tricare/Champus"
     MEDICAID = "medicaid", "Medicaid"
     MEDICARE = "medicare", "Medicare"
+    MEDICARE_ADVANTAGE = "medicare_advantage", "Medicare Advantage"
+    CHIP = "CHIP", "CHIP"
+    EMPLOYER = "employer", "Employer"
+    DIRECT_CARE = "direct_care", "Direct Care"
     OTHER = "other", "Other"
     TPA = "tpa", "Third Party Administrator"
     MVA = "motorvehicle", "Motor Vehicle"
@@ -219,7 +223,6 @@ class Coverage(TimestampedModel, IdentifiableModel):
         null=True,
         blank=True,
     )
-    comments = models.TextField(default="", blank=True)
     stack = models.CharField(
         choices=CoverageStack.choices,
         default=CoverageStack.IN_USE,

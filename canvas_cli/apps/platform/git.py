@@ -7,8 +7,9 @@ which git runs as the credential helper registered for the git server's host.
 
 A plugin inside a larger repository, such as a monorepo, is published as a
 snapshot instead: its committed package folder becomes the next commit on the
-plugin's ``main``, built in a scratch repository so the larger repository's
-remotes, config and index are never touched.
+plugin's ``main``, or on the branch ``--branch`` names, built in a scratch
+repository so the larger repository's remotes, config and index are never
+touched.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ from urllib.parse import urlparse
 
 import click
 import typer
+
+from canvas_cli.apps.plugin.plugin_lint import file_text
 
 REMOTE = "origin"
 
@@ -61,13 +64,20 @@ def run(
     if isolate_config:
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_SYSTEM"] = os.devnull
-    return subprocess.run(
+    # Bytes, not text=True: on Windows a text-mode stdin turns each "\n" into "\r\n", and
+    # commit-tree keeps the "\r" in the message.
+    result = subprocess.run(
         ["git", "-C", str(directory), *args],
         capture_output=True,
-        text=True,
         check=False,
         env=env,
-        input=input,
+        input=None if input is None else input.encode("utf-8"),
+    )
+    return subprocess.CompletedProcess(
+        result.args,
+        result.returncode,
+        result.stdout.decode("utf-8"),
+        result.stderr.decode("utf-8", errors="replace"),
     )
 
 
@@ -247,6 +257,120 @@ def head_sha(plugin_dir: Path) -> str:
     return result.stdout.strip()
 
 
+def ignored_python_files(plugin_dir: Path) -> list[str]:
+    """The Python files under ``plugin_dir`` that git ignores, relative to it."""
+    listing = _output(
+        plugin_dir,
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--",
+        "*.py",
+        what="git ls-files",
+    )
+    return listing.splitlines()
+
+
+def pushed_files(plugin_dir: Path, *, snapshot: bool) -> list[tuple[Path, Path]] | None:
+    """``(path, path relative to the package)`` for each file a deploy pushes, or None outside
+    a git repository, where nothing is pushed yet.
+
+    A snapshot pushes the package folder and a plain deploy the whole repository: tracked files
+    and new ones that are not ignored, as ``git add -A`` stages them, hidden ones included.
+    Symbolic links are left out, since reading one would follow it.
+    """
+    require_installed()
+    package = plugin_dir.resolve()
+    if not in_repo(package):
+        return None
+    top = package
+    if not snapshot:
+        top = Path(_output(package, "rev-parse", "--show-toplevel", what="git rev-parse").strip())
+    listing = _output(
+        top,
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        ".",
+        what="git ls-files",
+    )
+    files: list[tuple[Path, Path]] = []
+    for name in listing.split("\0"):
+        path = top.resolve() / name
+        if name and not path.is_symlink() and path.is_file():
+            files.append((path, Path(os.path.relpath(path, package))))
+    return files
+
+
+def unpushed_history(plugin_dir: Path) -> list[tuple[Path, str]]:
+    """``(path relative to the package, text)`` of each file version pushing HEAD sends that
+    HEAD's own files do not hold: what earlier commits the plugin's repository lacks carry.
+
+    The repository's branches are read with ``ls-remote``, since ``origin``'s remote-tracking
+    branches can belong to a host it pointed at before. Binary file versions are skipped.
+    """
+    package = plugin_dir.resolve()
+    top = Path(
+        _output(package, "rev-parse", "--show-toplevel", what="git rev-parse").strip()
+    ).resolve()
+    heads = _output(
+        package, "ls-remote", "--heads", REMOTE, what="git ls-remote", isolate_config=True
+    )
+    remote = [line.split("\t", 1)[0] for line in heads.splitlines() if line]
+    present = _output(
+        package,
+        "cat-file",
+        "--batch-check",
+        input="".join(f"{sha}\n" for sha in remote),
+        what="git cat-file",
+    ).splitlines()
+    pushed = [
+        sha for sha, answer in zip(remote, present, strict=True) if not answer.endswith(" missing")
+    ]
+    current = {
+        entry.split("\t", 1)[0].split(" ")[2]
+        for entry in _output(
+            package, "ls-tree", "-r", "-z", "--full-tree", "HEAD", what="git ls-tree"
+        ).split("\0")
+        if entry
+    }
+    objects = _output(
+        package, "rev-list", "--objects", "HEAD", "--not", *pushed, what="git rev-list"
+    )
+    paths: dict[str, str] = {}
+    for line in objects.splitlines():
+        sha, _, path = line.partition(" ")
+        if path and sha not in current:
+            paths.setdefault(sha, path)
+    if not paths:
+        return []
+    # --batch answers "<sha> <type> <size>\n<content>\n" per object; text mode would mangle bytes.
+    batch = subprocess.run(
+        ["git", "-C", str(package), "cat-file", "--batch"],
+        input="".join(f"{sha}\n" for sha in paths).encode(),
+        capture_output=True,
+        check=False,
+    )
+    if batch.returncode != 0:
+        raise GitError(f"git cat-file failed: {batch.stderr.decode(errors='replace').strip()}")
+    versions: list[tuple[Path, str]] = []
+    position = 0
+    for path in paths.values():
+        header_end = batch.stdout.index(b"\n", position)
+        kind, size = batch.stdout[position:header_end].split()[1:3]
+        content = batch.stdout[header_end + 1 : header_end + 1 + int(size)]
+        position = header_end + 1 + int(size) + 1
+        text = file_text(content) if kind == b"blob" else None
+        if text is None:
+            continue
+        versions.append((Path(os.path.relpath(top / path, package)), text))
+    return versions
+
+
 def push_head(plugin_dir: Path, branch: str) -> None:
     """Push HEAD to ``branch`` on ``origin``, with global and system config ignored."""
     result = run(plugin_dir, "push", REMOTE, f"HEAD:refs/heads/{branch}", isolate_config=True)
@@ -399,18 +523,28 @@ def push_snapshot(
     platform: str,
     *,
     author: tuple[str, str],
+    default_branch: str | None = None,
 ) -> str:
     """Commit the snapshot onto ``branch`` of the plugin's repository, push it, and return it.
 
     The work happens in a scratch repository that borrows the source repository's
     objects through ``objects/info/alternates`` rather than copying them, and that
     holds the credential helper itself. The snapshot replaces the ``name`` folder on
-    ``branch`` and keeps everything else at its root. When the contents are
-    unchanged nothing is pushed, and the commit already on ``branch`` is returned.
+    ``branch`` and keeps everything else at its root. When the contents on an
+    existing ``branch`` are unchanged nothing is pushed, and the commit already on
+    ``branch`` is returned.
+
+    ``default_branch`` is the plugin's default branch, and defaults to ``branch``.
+    A ``branch`` that Canvas Platform does not have yet continues from the default
+    branch's tip, and the checks against edits made on Canvas Platform and against
+    rolling back read the default branch; an existing ``branch`` is checked against
+    its own tip. Unchanged contents on a new ``branch`` push the default branch's
+    commit to it without a new commit.
 
     ``author`` is the name and email the commit carries, set through the
     environment because a CI runner has no git identity of its own.
     """
+    default_branch = default_branch or branch
     with tempfile.TemporaryDirectory(prefix="canvas-snapshot-") as scratch:
         work = Path(scratch)
         _output(work, "init", "--bare", "-q", what="git init")
@@ -420,7 +554,9 @@ def push_snapshot(
                 snapshot.toplevel, "rev-parse", "--git-path", "objects", what="git rev-parse"
             ).strip()
         )
-        (work / "objects" / "info" / "alternates").write_text(f"{objects.resolve()}\n")
+        (work / "objects" / "info" / "alternates").write_text(
+            f"{objects.resolve()}\n", encoding="utf-8", newline="\n"
+        )
         for key, value in credential_config(git_url, platform):
             _output(work, "config", "--add", key, value, what=f"Setting {key}")
 
@@ -441,7 +577,13 @@ def push_snapshot(
                 "git fetch from Canvas Platform failed:\n"
                 + (fetch.stderr.strip() or "unknown error")
             )
-        tip = run(work, "rev-parse", "--verify", "-q", f"refs/platform/{branch}").stdout.strip()
+        target_tip = run(
+            work, "rev-parse", "--verify", "-q", f"refs/platform/{branch}"
+        ).stdout.strip()
+        default_tip = run(
+            work, "rev-parse", "--verify", "-q", f"refs/platform/{default_branch}"
+        ).stdout.strip()
+        tip = target_tip or default_tip
 
         kept = _output(work, "ls-tree", "-z", tip, what="git ls-tree").split("\0") if tip else []
         entries = [entry for entry in kept if entry and entry.split("\t", 1)[1] != name]
@@ -456,9 +598,21 @@ def push_snapshot(
 
         if tip:
             if root == _output(work, "rev-parse", f"{tip}^{{tree}}", what="git rev-parse").strip():
-                print(f"{branch} on Canvas Platform already holds this snapshot.")
+                if tip == target_tip:
+                    print(f"{branch} on Canvas Platform already holds this snapshot.")
+                    return tip
+                _push_ref(work, git_url, tip, branch)
+                print(f"Pushed {tip[:12]} to {branch}, which already holds this snapshot.")
                 return tip
-            _guard_platform_history(work, snapshot, tip, name, root, branch)
+            _guard_platform_history(
+                work,
+                snapshot,
+                tip,
+                name,
+                root,
+                branch if target_tip else default_branch,
+                default_branch,
+            )
             print(_output(work, "diff", "--stat", tip, root, what="git diff").rstrip())
 
         message = (
@@ -486,15 +640,18 @@ def push_snapshot(
             what="git commit-tree",
         ).strip()
 
-        push = run(
-            work, "push", "-q", git_url, f"{commit}:refs/heads/{branch}", isolate_config=True
-        )
-        if push.returncode != 0:
-            raise GitError(
-                "git push to Canvas Platform failed:\n" + (push.stderr.strip() or "unknown error")
-            )
+        _push_ref(work, git_url, commit, branch)
         print(f"Pushed {commit[:12]} to {branch}, a snapshot of {snapshot.commit[:12]}.")
         return commit
+
+
+def _push_ref(work: Path, git_url: str, commit: str, branch: str) -> None:
+    """Push ``commit`` to ``branch`` of the plugin's repository from the scratch repository."""
+    push = run(work, "push", "-q", git_url, f"{commit}:refs/heads/{branch}", isolate_config=True)
+    if push.returncode != 0:
+        raise GitError(
+            "git push to Canvas Platform failed:\n" + (push.stderr.strip() or "unknown error")
+        )
 
 
 def _paths(work: Path, *args: str) -> set[str]:
@@ -502,7 +659,13 @@ def _paths(work: Path, *args: str) -> set[str]:
 
 
 def _guard_platform_history(
-    work: Path, snapshot: Snapshot, tip: str, name: str, root: str, branch: str
+    work: Path,
+    snapshot: Snapshot,
+    tip: str,
+    name: str,
+    root: str,
+    branch: str,
+    default_branch: str,
 ) -> None:
     """Refuse a snapshot that would undo work on ``branch`` that it does not hold.
 
@@ -522,7 +685,9 @@ def _guard_platform_history(
     Files in the package folder changed on ``branch`` since the last snapshot, such
     as by editing the catalog listing in Canvas Platform, or every file when no
     snapshot was pushed before, are replaced wherever the snapshot differs. At a
-    terminal the person may confirm that; otherwise it is refused.
+    terminal the person may confirm that; otherwise it is refused. ``canvas clone``
+    checks out ``default_branch``, so a refusal on another ``branch`` also says to
+    check that branch out.
     """
     found = _output(
         work,
@@ -590,8 +755,9 @@ def _guard_platform_history(
         if not typer.confirm("Replace them with this snapshot's versions?", default=False):
             raise typer.Abort()
         return
+    checkout = "" if branch == default_branch else f", then `git checkout {branch}`,"
     raise GitError(
         f"{changes}\nThis snapshot would replace them. Copy Canvas Platform's versions into "
-        f"{snapshot.path or 'the plugin'} (`canvas clone {name}` checks them out) and commit "
-        "them, or run deploy at a terminal to confirm replacing them."
+        f"{snapshot.path or 'the plugin'} (`canvas clone {name}`{checkout} checks them out) "
+        "and commit them, or run deploy at a terminal to confirm replacing them."
     )

@@ -8,6 +8,7 @@ from canvas_sdk.v1.data import (
     StaffAddress,
     StaffContactPoint,
     StaffLicense,
+    StaffPermission,
     StaffPhoto,
     StaffRole,
 )
@@ -40,6 +41,17 @@ class StaffPhotoFactory(factory.django.DjangoModelFactory[StaffPhoto]):
     staff = factory.SubFactory("canvas_sdk.test_utils.factories.StaffFactory")
 
 
+class StaffPermissionFactory(factory.django.DjangoModelFactory[StaffPermission]):
+    """Factory for creating StaffPermission."""
+
+    class Meta:
+        model = StaffPermission
+        django_get_or_create = ("staff", "permission")
+
+    staff = factory.SubFactory("canvas_sdk.test_utils.factories.StaffFactory")
+    permission = "api.view_note"
+
+
 class StaffRoleFactory(factory.django.DjangoModelFactory[StaffRole]):
     """Factory for creating StaffRole."""
 
@@ -52,8 +64,16 @@ class StaffRoleFactory(factory.django.DjangoModelFactory[StaffRole]):
     public_abbreviation = "MD"
     domain = StaffRole.RoleDomain.CLINICAL
     domain_privilege_level = 100000
-    permissions = factory.LazyFunction(lambda: {})
+    permissions = factory.LazyFunction(dict)
     staff = factory.SubFactory("canvas_sdk.test_utils.factories.StaffFactory")
+    role = factory.SubFactory(
+        "canvas_sdk.test_utils.factories.RoleFactory",
+        internal_code=factory.SelfAttribute("..internal_code"),
+        name=factory.SelfAttribute("..name"),
+        public_abbreviation=factory.SelfAttribute("..public_abbreviation"),
+        domain=factory.SelfAttribute("..domain"),
+        domain_privilege_level=factory.SelfAttribute("..domain_privilege_level"),
+    )
 
 
 class StaffLicenseFactory(factory.django.DjangoModelFactory[StaffLicense]):

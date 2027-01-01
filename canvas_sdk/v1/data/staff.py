@@ -5,7 +5,7 @@ from django.db import models
 from django.db.models.enums import TextChoices
 from timezone_utils.fields import TimeZoneField
 
-from canvas_sdk.v1.data.base import IdentifiableModel, MetadataModel, TimestampedModel
+from canvas_sdk.v1.data.base import IdentifiableModel, MetadataModel, Model, TimestampedModel
 from canvas_sdk.v1.data.common import (
     AddressState,
     AddressType,
@@ -122,7 +122,9 @@ class Staff(TimestampedModel):
         if not roles:
             return None
 
-        role = sorted(roles, key=lambda role: role.domain_privilege_level)[-1]
+        # Not max(): on a privilege-level tie, max() returns the first role and home-app's
+        # Staff.top_clinical_role returns the last, so the SDK would disagree with Canvas.
+        role = sorted(roles, key=lambda role: role.domain_privilege_level)[-1]  # noqa: FURB192
 
         return role
 
@@ -143,6 +145,39 @@ class Staff(TimestampedModel):
             str: The credentialed full name of the staff member.
         """
         return " ".join(filter(bool, [self.full_name, self.top_role_abbreviation or ""]))
+
+    def has_permission(self, permission: str) -> bool:
+        """Whether the staff member currently holds a Canvas permission.
+
+        Permissions come from the staff member's groups, from grants to their login, and in full
+        for an active superuser. Staff with no login, or whose login or staff record is
+        deactivated, hold none. Each call runs one query, so a change to the staff member's groups
+        applies to the next call.
+
+        Args:
+            permission: The permission as ``app_label.codename``, for example ``api.view_note``. A
+                name Canvas does not have, such as a misspelled one, answers False with no error.
+                ``api.deny_admin_access`` takes access away, and superusers show it as held
+                although Canvas does not apply it to them.
+
+        Returns:
+            bool: True if the staff member holds the permission.
+        """
+        return StaffPermission.objects.filter(staff_id=self.dbid, permission=permission).exists()
+
+
+class StaffPermission(Model):
+    """A Canvas permission a staff member holds, as ``app_label.codename``.
+
+    One row per staff member and permission, however many groups grant it. Look rows up by staff
+    member and permission: ``dbid`` is only a key, and a lookup by it is slow.
+    """
+
+    class Meta:
+        db_table = "canvas_sdk_data_api_staffpermission_001"
+
+    staff = models.ForeignKey(Staff, on_delete=models.DO_NOTHING, related_name="permissions")
+    permission = models.CharField(max_length=201)
 
 
 class StaffContactPoint(TimestampedModel, IdentifiableModel):
@@ -230,6 +265,7 @@ class StaffRole(TimestampedModel):
         PROVIDER = "PROVIDER", "Provider"
 
     staff = models.ForeignKey(Staff, on_delete=models.CASCADE, related_name="roles")
+    role = models.ForeignKey("v1.Role", on_delete=models.DO_NOTHING, related_name="staff_roles")
     internal_code = models.CharField(max_length=10)
     public_abbreviation = models.CharField(max_length=10, default="", blank=True)
     domain = models.CharField(max_length=3, choices=RoleDomain.choices, db_index=True)
@@ -308,6 +344,7 @@ __exports__ = (
     "StaffExternalIdentifier",
     "StaffLicense",
     "StaffMetadata",
+    "StaffPermission",
     "StaffPhoto",
     "StaffRole",
 )

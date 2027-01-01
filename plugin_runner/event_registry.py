@@ -43,6 +43,7 @@ class RegistrySnapshot(NamedTuple):
     version: str
     ready: bool
     event_types: frozenset[str]
+    plugin_names: Mapping[str, frozenset[str]]
 
 
 class EventRegistry:
@@ -54,6 +55,7 @@ class EventRegistry:
         self._generation = 0
         self._ready = False
         self._event_types: frozenset[str] = frozenset()
+        self._plugin_names: Mapping[str, frozenset[str]] = {}
         self._lock = threading.Lock()
 
     @property
@@ -62,9 +64,11 @@ class EventRegistry:
         return f"{self._boot_id}:{self._generation}"
 
     def snapshot(self) -> RegistrySnapshot:
-        """Return the version, readiness, and event types as one consistent read."""
+        """Return the version, readiness, event types, and their plugins as one consistent read."""
         with self._lock:
-            return RegistrySnapshot(self.version, self._ready, self._event_types)
+            return RegistrySnapshot(
+                self.version, self._ready, self._event_types, self._plugin_names
+            )
 
     def mark_not_ready(self) -> None:
         """Tell home-app to send every event, e.g. while the runner starts or stops."""
@@ -88,12 +92,16 @@ class EventRegistry:
 
             # HandleEvent reads the map with defaultdict semantics, which leaves
             # empty entries behind for event types nobody handles.
-            event_types = frozenset(
-                event_type for event_type, handlers in event_handler_map.items() if handlers
-            )
+            plugin_names = {
+                event_type: frozenset(handler.split(":", 1)[0] for handler in handlers)
+                for event_type, handlers in event_handler_map.items()
+                if handlers
+            }
+            event_types = frozenset(plugin_names)
             log_registry_diff(self._event_types, event_types)
 
             self._event_types = event_types
+            self._plugin_names = plugin_names
             self._generation += 1
             self._ready = True
             self._write_stamp(self.version)
