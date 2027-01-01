@@ -828,3 +828,23 @@ def test_manifest_rejects_malformed_parent(
     with pytest.raises(ValidationError) as error:
         validate_manifest_file(handler_manifest_example)
     assert says in error.value.message
+
+
+def test_manifest_accepts_usage_units(handler_manifest_example: dict) -> None:
+    """A bundle part names the units it records."""
+    handler_manifest_example["usage_units"] = ["visit"]
+    validate_manifest_file(handler_manifest_example)
+
+
+@pytest.mark.parametrize(
+    "usage_units",
+    ["visit", [""], ["visit", "visit"], [7]],
+    ids=["string", "empty", "repeated", "number"],
+)
+def test_manifest_rejects_malformed_usage_units(
+    handler_manifest_example: dict, usage_units: object
+) -> None:
+    """Usage units are a list of distinct, non-empty names."""
+    handler_manifest_example["usage_units"] = usage_units
+    with pytest.raises(ValidationError):
+        validate_manifest_file(handler_manifest_example)

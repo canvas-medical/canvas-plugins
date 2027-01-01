@@ -14,8 +14,8 @@ class RecordUsage(_BaseEffect):
     """
     Records units of a plugin's work that its catalog listing prices, such as one visit.
 
-    `unit` names one of the units in the plugin's manifest `catalog.pricing`, matched without
-    regard to case or repeated whitespace. `key` names the work being counted, such as
+    `unit` names one of the units in the plugin's manifest `catalog.pricing`, or, for a bundle
+    part, in its `usage_units`, matched without regard to case or repeated whitespace. `key` names the work being counted, such as
     `visit:<note id>`: Canvas records a key once per plugin, so recording it again (a retried
     handler, the same note finished twice) adds nothing.
 

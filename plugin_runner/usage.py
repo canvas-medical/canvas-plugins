@@ -1,9 +1,9 @@
 """Which usage a plugin may record: the units its own manifest prices.
 
 A `RecordUsage` effect is dropped here, before it reaches home-app, when its unit is not one
-the plugin's manifest `catalog.pricing` lists or when it asks to run asynchronously. home-app
-writes what remains, attributed to the plugin the runner loaded, so a plugin can record usage
-only under its own name and only in units it is priced in.
+the plugin's manifest `catalog.pricing` or `usage_units` lists or when it asks to run
+asynchronously. home-app writes what remains, attributed to the plugin the runner loaded, so a
+plugin can record usage only under its own name and only in units it is priced in.
 """
 
 import json
@@ -24,16 +24,21 @@ def unit_name(value: str) -> str:
 
 
 def usage_units(manifest: Mapping[str, Any]) -> frozenset[str]:
-    """The units a manifest's `catalog.pricing` lists, `token` aside."""
+    """The units a manifest's `catalog.pricing` lists, and its `usage_units`, `token` aside.
+
+    A bundle part has no listing of its own, so it names in `usage_units` the units its bundle's
+    listing prices.
+    """
     catalog = manifest.get("catalog")
     pricing = catalog.get("pricing") if isinstance(catalog, Mapping) else None
-    if not isinstance(pricing, list):
-        return frozenset()
+    declared = manifest.get("usage_units")
     units = {
         unit_name(component["unit"])
-        for component in pricing
+        for component in (pricing if isinstance(pricing, list) else [])
         if isinstance(component, Mapping) and isinstance(component.get("unit"), str)
     }
+    if isinstance(declared, list):
+        units |= {unit_name(unit) for unit in declared if isinstance(unit, str)}
     return frozenset(units - {TOKEN_UNIT, ""})
 
 
@@ -83,7 +88,7 @@ def permitted_usage(effects: list[Effect], units: frozenset[str]) -> list[Effect
         if unit not in units:
             log.warning(
                 f"Discarding a RECORD_USAGE effect from {effect.plugin_name}: '{unit}' is not a "
-                "unit its manifest's catalog.pricing lists."
+                "unit its manifest's catalog.pricing or usage_units lists."
             )
             continue
         effect.payload = json.dumps({"data": {"unit": unit, "key": key, "quantity": quantity}})

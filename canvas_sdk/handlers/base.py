@@ -1,11 +1,15 @@
 import importlib.metadata
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import deprecation
 
 from canvas_sdk.effects import Effect
 from canvas_sdk.events import Event
+
+if TYPE_CHECKING:
+    # Type only: importing it loads the whole agents package, its tools included.
+    from canvas_sdk.agents.gateway import LLMGateway
 
 version = importlib.metadata.version("canvas")
 
@@ -16,6 +20,8 @@ class BaseHandler(ABC):
     environment: dict[str, Any]
     secrets: dict[str, Any]
     event: Event
+    # Set by the runner for a plugin Platform sent a gateway key, else None.
+    gateway: "LLMGateway | None" = None
 
     def __init__(
         self,
