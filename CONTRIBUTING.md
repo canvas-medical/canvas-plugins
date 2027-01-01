@@ -19,9 +19,10 @@ First off, thank you for considering contributing to this project! We appreciate
 To get started contributing to this project:
 1. Fork the repository.
 2. Clone your fork: `git clone https://github.com/your-username/canvas-plugins.git`.
-3. Create a new branch for your feature: `git checkout -b feature/your-feature-name`.
-4. After making changes, push your branch: `git push origin feature/your-feature-name`.
-5. Submit a pull request following the [Pull Request Process](#pull-request-process).
+3. Install the dependencies and the git hooks: `uv sync`, then `uv run prek install`.
+4. Create a new branch for your feature: `git checkout -b feature/your-feature-name`.
+5. After making changes, push your branch: `git push origin feature/your-feature-name`.
+6. Submit a pull request following the [Pull Request Process](#pull-request-process).
 
 ---
 

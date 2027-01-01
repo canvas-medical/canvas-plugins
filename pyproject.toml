@@ -9,7 +9,7 @@ dev = [
   "grpcio-tools>=1.85.4,<2",
   "httpretty>=1.1.4",
   "mypy>=1.17.0,<2",
-  "pre-commit>=4.3.0,<5",
+  "prek>=0.5.12,<0.7",
   "psutil>=7.0.0",
   "pytest-cov",
   "pytest-django>=4.11,<5",
@@ -203,7 +203,7 @@ norecursedirs = [
 python_files = ["*_tests.py", "test_*.py", "tests.py"]
 
 [tool.ruff]
-# *.md: ruff formats Python blocks in Markdown, which the pre-commit hook never does.
+# *.md: ruff formats Python blocks in Markdown, which the prek hook never does.
 exclude = ["*.md", "canvas_cli/templates/", "canvas_generated/"]
 line-length = 100
 target-version = "py311"
