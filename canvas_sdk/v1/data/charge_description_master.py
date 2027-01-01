@@ -1,6 +1,6 @@
 from django.db import models
 
-from canvas_sdk.v1.data.base import TimestampedModel
+from canvas_sdk.v1.data.base import IdentifiableModel, TimestampedModel
 
 
 class CDMCodeSystem(models.TextChoices):
@@ -10,7 +10,7 @@ class CDMCodeSystem(models.TextChoices):
     CPT = "CPT", "CPT"
 
 
-class ChargeDescriptionMaster(TimestampedModel):
+class ChargeDescriptionMaster(TimestampedModel, IdentifiableModel):
     """Charge Description Master."""
 
     class Meta:
@@ -24,6 +24,8 @@ class ChargeDescriptionMaster(TimestampedModel):
     end_date = models.DateField(null=True)
     code_system = models.CharField(choices=CDMCodeSystem.choices, max_length=10)
     ndc_code = models.CharField(max_length=255)
+    ndc_dosage = models.CharField(max_length=100, default="")
+    ndc_measure = models.CharField(max_length=100, default="")
 
 
 __exports__ = ("ChargeDescriptionMaster",)
