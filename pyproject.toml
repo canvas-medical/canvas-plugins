@@ -203,7 +203,7 @@ norecursedirs = [
 python_files = ["*_tests.py", "test_*.py", "tests.py"]
 
 [tool.ruff]
-# *.md: ruff formats Python blocks in Markdown, which the pre-commit hook never does.
+# *.md: ruff formats Python blocks in Markdown, which the prek hook never does.
 exclude = ["*.md", "canvas_cli/templates/", "canvas_generated/"]
 line-length = 100
 target-version = "py311"

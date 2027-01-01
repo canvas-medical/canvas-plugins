@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
-# Smart mypy runner for pre-commit hooks
+# Smart mypy runner for the prek hooks
 # Runs mypy only on changed files, not entire plugin directories
 #
 # Usage:
