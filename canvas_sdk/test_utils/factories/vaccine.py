@@ -14,6 +14,8 @@ class VaccineFactory(factory.django.DjangoModelFactory[Vaccine]):
     short_name = factory.Faker("word")
     inventory = ""
     ndc_code = factory.Faker("numerify", text="#####-###-##")
+    ndc_dosage = ""
+    ndc_measure = ""
     mvx_code = "ASZ"
     route = ""
     active = True
