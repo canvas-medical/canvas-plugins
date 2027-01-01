@@ -55,33 +55,9 @@ class EgressConfig:
     allowlist: tuple[str, ...]
     forwards: tuple[Forward, ...]
 
-    @staticmethod
-    def proxy_directory(state: Path) -> Path:
-        """The directory of tinyproxy's configuration and filter, hidden from the runner."""
-        return state / "proxy"
-
-    @staticmethod
-    def proxy_socket(state: Path) -> Path:
-        """The Unix socket that carries HTTP proxy connections out of the namespace."""
-        return state / "proxy.sock"
-
-    @staticmethod
-    def forward_socket(state: Path, index: int) -> Path:
-        """The Unix socket that carries forward `index` out of the namespace."""
-        return state / f"forward-{index}.sock"
-
     def write(self, path: Path) -> None:
-        """Save the configuration for the process inside the namespace."""
+        """Save the configuration for the `plugin-runner-egress` binary, which reads it."""
         path.write_text(json.dumps(asdict(self)))
-
-    @classmethod
-    def read(cls, path: Path) -> "EgressConfig":
-        """Load a configuration saved with `write`."""
-        data = json.loads(path.read_text())
-        return cls(
-            allowlist=tuple(data["allowlist"]),
-            forwards=tuple(Forward(**forward) for forward in data["forwards"]),
-        )
 
 
 def load() -> EgressConfig | None:
