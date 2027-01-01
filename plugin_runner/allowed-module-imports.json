@@ -824,6 +824,10 @@
   "canvas_sdk.effects.launch_modal": [
     "LaunchModalEffect"
   ],
+  "canvas_sdk.effects.meeting_recording": [
+    "StartMeetingRecording",
+    "StopMeetingRecording"
+  ],
   "canvas_sdk.effects.metadata": [
     "Metadata"
   ],
@@ -1563,6 +1567,8 @@
     "MedicationHistoryResponse",
     "MedicationHistoryResponseStatus",
     "MedicationStatement",
+    "MeetingRecording",
+    "MeetingRecordingFile",
     "Message",
     "MessageAttachment",
     "MessageTransmission",
@@ -2150,6 +2156,11 @@
   ],
   "canvas_sdk.v1.data.medication_statement": [
     "MedicationStatement"
+  ],
+  "canvas_sdk.v1.data.meeting_recording": [
+    "MeetingRecording",
+    "MeetingRecordingFile",
+    "MeetingRecordingStatus"
   ],
   "canvas_sdk.v1.data.message": [
     "Message",

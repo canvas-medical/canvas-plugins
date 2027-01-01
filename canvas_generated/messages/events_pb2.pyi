@@ -1316,6 +1316,7 @@ class EventType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     PORTAL_INVITATION_OPENED: _ClassVar[EventType]
     PORTAL_INVITATION_CLAIMED: _ClassVar[EventType]
     PORTAL_INVITATION_REJECTED: _ClassVar[EventType]
+    MEETING_RECORDING_UPDATED: _ClassVar[EventType]
 UNKNOWN: EventType
 ALLERGY_INTOLERANCE_CREATED: EventType
 ALLERGY_INTOLERANCE_UPDATED: EventType
@@ -2622,6 +2623,7 @@ PORTAL_INVITATION_CREATED: EventType
 PORTAL_INVITATION_OPENED: EventType
 PORTAL_INVITATION_CLAIMED: EventType
 PORTAL_INVITATION_REJECTED: EventType
+MEETING_RECORDING_UPDATED: EventType
 
 class Event(_message.Message):
     __slots__ = ("type", "target", "context", "target_type", "actor", "source", "recipients")

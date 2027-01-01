@@ -212,6 +212,7 @@ from .medication_history import (
     MedicationHistoryResponseStatus,
 )
 from .medication_statement import MedicationStatement
+from .meeting_recording import MeetingRecording, MeetingRecordingFile
 from .message import Message, MessageAttachment, MessageTransmission
 from .note import (
     CurrentNoteStateEvent,
@@ -626,6 +627,8 @@ __all__ = __exports__ = (
     "MedicationHistoryResponseStatus",
     "MedicationHistoryResponse",
     "MedicationStatement",
+    "MeetingRecording",
+    "MeetingRecordingFile",
     "Message",
     "MessageAttachment",
     "MessageTransmission",
