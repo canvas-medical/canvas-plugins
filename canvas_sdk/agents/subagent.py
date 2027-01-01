@@ -54,6 +54,7 @@ from canvas_sdk.agents.tool_registry import ToolRegistry
 from canvas_sdk.clients.llms.libraries.llm_anthropic import LlmAnthropic
 from canvas_sdk.clients.llms.structures.base_model_llm_json import BaseModelLlmJson
 from canvas_sdk.utils.http import ThreadPoolExecutor
+from canvas_sdk.utils.sql_tags import current_tags, query_tags
 from canvas_sdk.v1.plugin_database_context import (
     get_access_level,
     get_current_plugin,
@@ -200,8 +201,9 @@ def _in_database_context_of_this_thread(fn: Callable[..., str]) -> Callable[...,
     """Wrap ``fn`` to run on a worker thread in the calling thread's plugin database context.
 
     The plugin, custom-data namespace, and access level are thread-local, so a worker
-    thread would otherwise read and write without them. The run's recorder is a context
-    variable, which a pool thread does not inherit, so it is carried over the same way.
+    thread would otherwise read and write without them. The run's recorder and the tags on
+    its queries are context variables, which a pool thread does not inherit, so they are
+    carried over the same way.
     The worker's database connection is closed when ``fn`` returns, since the pool's
     threads are not reused by anything that would close it.
     """
@@ -210,15 +212,19 @@ def _in_database_context_of_this_thread(fn: Callable[..., str]) -> Callable[...,
     access_level = get_access_level()
     recorder = current_recorder.get()
     depth = _SUBAGENT_DEPTH.get()
+    tags = current_tags()
 
     def run_in_context(*args: Any, **kwargs: Any) -> str:
         token = current_recorder.set(recorder)
         depth_token = _SUBAGENT_DEPTH.set(depth)
         try:
-            if plugin is None:
-                return fn(*args, **kwargs)
-            with plugin_database_context(plugin, namespace=namespace, access_level=access_level):
-                return fn(*args, **kwargs)
+            with query_tags(**tags):
+                if plugin is None:
+                    return fn(*args, **kwargs)
+                with plugin_database_context(
+                    plugin, namespace=namespace, access_level=access_level
+                ):
+                    return fn(*args, **kwargs)
         finally:
             _SUBAGENT_DEPTH.reset(depth_token)
             current_recorder.reset(token)

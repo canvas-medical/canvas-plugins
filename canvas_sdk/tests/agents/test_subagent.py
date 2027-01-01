@@ -20,6 +20,7 @@ from canvas_sdk.agents.subagent import MAX_PARALLEL
 from canvas_sdk.clients.llms.libraries.llm_anthropic import LlmAnthropic
 from canvas_sdk.clients.llms.structures.base_model_llm_json import BaseModelLlmJson
 from canvas_sdk.test_utils.agents import FakeGateway, reply, text, tool_use
+from canvas_sdk.utils.sql_tags import current_tags, query_tags
 from canvas_sdk.v1.plugin_database_context import (
     get_access_level,
     get_current_plugin,
@@ -78,6 +79,31 @@ def test_subagent_tools_run_in_the_parent_plugins_database_context() -> None:
 
     assert results == {"labs": "done"}
     assert seen == [("my_plugin", "my_namespace", "read_write")]
+
+
+def test_subagent_queries_carry_the_parents_tags() -> None:
+    """A sub-agent's queries, issued on a worker thread, name the same plugin and run."""
+    seen: list[dict[str, str]] = []
+    tools = ToolRegistry()
+
+    @tools.tool(name="read_chart", description="x", input_schema={"type": "object"})
+    def _read_chart(arguments: dict[str, Any], *, ctx: dict[str, Any]) -> dict[str, Any]:
+        seen.append(current_tags())
+        return {}
+
+    spec = SubAgentSpec(
+        name="labs", system_prompt="x", allowed_tool_names=frozenset({"read_chart"})
+    )
+    with query_tags(plugin="my_plugin", run_id="run-1"):
+        run_subagents(
+            [spec],
+            "question",
+            parent_tools=tools,
+            parent_ctx={},
+            gateway=_FakeGateway(),  # type: ignore[arg-type]
+        )
+
+    assert seen == [{"plugin": "my_plugin", "run_id": "run-1"}]
 
 
 def test_subagent_model_and_tool_calls_land_in_the_runs_recorder() -> None:

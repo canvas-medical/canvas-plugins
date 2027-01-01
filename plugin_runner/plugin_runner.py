@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 import typing
+import uuid
 import warnings
 from collections import defaultdict
 from collections.abc import Callable, Generator, Iterable
@@ -27,6 +28,7 @@ from django.apps import apps as django_apps
 from django.core.exceptions import ImproperlyConfigured
 from django.core.signals import request_finished, request_started
 from django.db import connections
+from django.db.backends.signals import connection_created
 from redis.backoff import ExponentialBackoff
 from redis.exceptions import ConnectionError, TimeoutError
 from redis.retry import Retry
@@ -90,6 +92,7 @@ from canvas_sdk.protocols import ClinicalQualityMeasure
 from canvas_sdk.templates.utils import _engine_for_plugin
 from canvas_sdk.utils import metrics
 from canvas_sdk.utils.metrics import measured
+from canvas_sdk.utils.sql_tags import install_sql_tags, query_tags
 from canvas_sdk.v1.data.base import IS_SQLITE
 from canvas_sdk.v1.plugin_database_context import plugin_database_context
 from logger import log
@@ -596,7 +599,15 @@ class PluginRunner(PluginRunnerServicer):
 
                 sentry_sdk.set_tag("plugin-name", plugin_name)
 
-                with plugin_context(f"{handler_path}.{handler_classname}"):
+                with (
+                    plugin_context(f"{handler_path}.{handler_classname}"),
+                    query_tags(
+                        plugin=base_plugin_name,
+                        event=event_name,
+                        handler=f"{handler_path}.{handler_classname}",
+                        plugin_execution_id=uuid.uuid4().hex[:16],
+                    ),
+                ):
                     log.debug(f"Processing {plugin_name}")
 
                     namespace_config = plugin.get("namespace_config")
@@ -880,6 +891,11 @@ class PluginRunner(PluginRunnerServicer):
                 try:
                     with (
                         plugin_context(f"{module_path}.{class_name}"),
+                        query_tags(
+                            plugin=base_plugin_name,
+                            agent=f"{module_path}.{class_name}",
+                            run_id=request.run_id,
+                        ),
                         plugin_database_context(
                             base_plugin_name,
                             namespace=db_namespace,
@@ -2243,6 +2259,9 @@ def main(specified_plugin_paths: list[str] | None = None) -> None:
             "is used."
         )
     egress_config.require_confinement()
+
+    if settings.SQL_COMMENTER_ENABLED:
+        connection_created.connect(install_sql_tags)
 
     port = "50051"
 

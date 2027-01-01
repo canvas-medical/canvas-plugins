@@ -50,6 +50,9 @@ CANVAS_SDK_CACHE_TIMEOUT_SECONDS = int(os.getenv("CANVAS_SDK_CACHE_TIMEOUT", FOU
 
 METRICS_ENABLED = env_to_bool("PLUGINS_METRICS_ENABLED", not IS_SCRIPT)
 
+# Comments each SQL statement with the plugin that issued it. home-app reads the same variable.
+SQL_COMMENTER_ENABLED = env_to_bool("SQL_COMMENTER_ENABLED")
+
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
     "canvas_sdk.v1",
