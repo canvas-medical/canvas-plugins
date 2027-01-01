@@ -8,7 +8,7 @@ import os
 import sys
 import tarfile
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import Path
 from pprint import pprint
 from typing import Any, cast
@@ -19,6 +19,7 @@ import requests
 import typer
 from cookiecutter.exceptions import OutputDirExistsException
 from cookiecutter.main import cookiecutter
+from jsonschema import ValidationError
 
 from canvas_cli.apps.auth.utils import get_default_host, get_or_request_api_token
 from canvas_cli.apps.platform.client import PlatformClient, PlatformError
@@ -34,6 +35,11 @@ from plugin_runner.plugin_runner import sandbox_plugin_handlers
 from plugin_runner.sandbox import collect_missing_attribute_reads
 
 ONE_MEGABYTE = 1024 * 1024
+LICENSE_MAX_BYTES = 100 * 1024
+LICENSE_MISSING = (
+    "catalog offers sets customize true, so the plugin needs a LICENSE file, "
+    "named exactly LICENSE, beside CANVAS_MANIFEST.json."
+)
 
 
 def plugin_url(host: str, *paths: str) -> str:
@@ -723,6 +729,85 @@ def _find_unresolvable_handlers(
     return unresolvable
 
 
+def _refuse_unusable_license(plugin_dir: Path, manifest_json: dict[str, Any]) -> None:
+    """Refuse a customizable plugin without a LICENSE file another organization can accept.
+
+    The folder is listed to match the name exactly, since a case-insensitive file system
+    opens ``license`` as ``LICENSE``. The manifest's ``license`` string plays no part.
+
+    Args:
+        plugin_dir (Path): The package folder holding CANVAS_MANIFEST.json.
+        manifest_json (dict[str, Any]): A manifest that already passes validation.
+
+    Returns:
+        None: Raises ``ValidationError`` naming the LICENSE file when it is refused.
+    """
+    offers: dict[str, bool] = (manifest_json.get("catalog") or {}).get("offers") or {}
+    if not offers.get("customize"):
+        return
+
+    try:
+        with os.scandir(plugin_dir) as entries:
+            found: os.DirEntry[str] | None = next(
+                (entry for entry in entries if entry.name == "LICENSE"), None
+            )
+    except OSError as error:
+        raise ValidationError(
+            f"The plugin folder could not be listed to find the LICENSE file: {error.strerror}."
+        ) from None
+
+    if found is None:
+        raise ValidationError(LICENSE_MISSING)
+    if not found.is_file(follow_symlinks=False):
+        raise ValidationError(
+            "The LICENSE file beside CANVAS_MANIFEST.json must be a regular file, "
+            "not a folder or a link."
+        )
+
+    try:
+        with open(found.path, "rb") as license_file:
+            content: bytes = license_file.read(LICENSE_MAX_BYTES + 1)
+    except OSError as error:
+        raise ValidationError(f"The LICENSE file could not be read: {error.strerror}.") from None
+
+    if len(content) > LICENSE_MAX_BYTES:
+        raise ValidationError("The LICENSE file is over 100 KB (102,400 bytes).")
+    try:
+        text: str = content.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValidationError("The LICENSE file is not UTF-8 text.") from None
+    # A NUL cannot be saved with an acceptance, and UTF-16 without a byte order mark decodes as
+    # UTF-8 full of them.
+    if "\x00" in text:
+        raise ValidationError("The LICENSE file is not UTF-8 text.")
+    if not text.removeprefix("\ufeff").strip():
+        raise ValidationError("The LICENSE file is blank.")
+
+
+def _refuse_unpushed_license(
+    plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | None
+) -> None:
+    """Refuse a customizable plugin whose LICENSE file the deploy leaves out, as when git ignores it.
+
+    Args:
+        plugin_dir (Path): The package folder holding a CANVAS_MANIFEST.json that passes validation.
+        pushed (Collection[tuple[Path, Path]] | None): Each file the deploy sends, with its path
+            relative to the package, or None when that is not known yet.
+
+    Returns:
+        None: Raises ``ValidationError`` when the pushed files hold no LICENSE beside the manifest.
+    """
+    if pushed is None:
+        return
+    manifest_json: dict[str, Any] = json.loads((plugin_dir / "CANVAS_MANIFEST.json").read_text())
+    offers: dict[str, bool] = (manifest_json.get("catalog") or {}).get("offers") or {}
+    if offers.get("customize") and all(relative != Path("LICENSE") for _, relative in pushed):
+        raise ValidationError(
+            f"{LICENSE_MISSING} The deploy does not push the one in this folder, "
+            "so check whether .gitignore excludes it."
+        )
+
+
 def validate_manifest(
     plugin_name: Path = typer.Argument(..., help="Path to plugin to validate"),
 ) -> None:
@@ -758,6 +843,7 @@ def validate_manifest(
         raise typer.Abort() from None
 
     validate_manifest_file(manifest_json)
+    _refuse_unusable_license(plugin_name, manifest_json)
 
     # Check that every declared handler resolves to a file where the runner
     # will look for it. This catches a misplaced CANVAS_MANIFEST.json (e.g. one
@@ -925,15 +1011,18 @@ def check_unpushed_history(versions: Iterable[tuple[Path, str]]) -> None:
         raise typer.Exit(code=1)
 
 
-def lint_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) -> None:
-    """The static lint, with the credential rule reading ``pushed``, the files a deploy sends."""
+def lint_pushed(plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | None) -> None:
+    """The checks that read ``pushed``, the files a deploy sends: the LICENSE rule and the static lint."""
+    _refuse_unpushed_license(plugin_dir, pushed)
     _lint_plugin_static(plugin_dir, pushed)
 
 
-def validate_pushed(plugin_dir: Path, pushed: Iterable[tuple[Path, Path]] | None) -> None:
-    """`validate`, with the credential rule reading ``pushed``, the files a deploy sends."""
+def validate_pushed(plugin_dir: Path, pushed: Collection[tuple[Path, Path]] | None) -> None:
+    """`validate`, with the credential and LICENSE rules reading ``pushed``, the files a deploy
+    sends.
+    """
     validate_manifest(plugin_dir)
-    _lint_plugin_static(plugin_dir, pushed)
+    lint_pushed(plugin_dir, pushed)
     _validate_plugin_loads(plugin_dir)
 
 

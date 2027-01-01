@@ -22,6 +22,7 @@ import pytest
 import requests
 import requests_mock as requests_mock_module
 import typer
+from jsonschema import ValidationError
 from typer.testing import CliRunner
 
 from canvas_cli.apps.auth import utils as auth_utils
@@ -1187,6 +1188,68 @@ def test_deploy_ignores_a_credential_in_a_file_git_ignores(
 
     assert result.exit_code == 0, result.output
     assert _git(bare, "branch", "--list", "main") != ""
+
+
+def _offer_customize(package: Path) -> None:
+    """Offer copies of the plugin, with a LICENSE file on disk.
+
+    Args:
+        package (Path): The package folder holding CANVAS_MANIFEST.json.
+    """
+    manifest: dict[str, Any] = json.loads(MANIFEST)
+    manifest["catalog"] = {
+        "title": "Intake",
+        "category": "Patient engagement",
+        "surfaces": ["Background"],
+        "offers": {"install": True, "customize": True},
+    }
+    (package / "CANVAS_MANIFEST.json").write_text(json.dumps(manifest))
+    (package / "LICENSE").write_text("Copyright acme. You may modify this.\n")
+
+
+@pytest.mark.parametrize("ignored", [True, False], ids=["ignored", "pushed"])
+def test_deploy_needs_the_license_among_the_pushed_files(
+    api: requests_mock_module.Mocker, bare: Path, package: Path, signed_in: None, ignored: bool
+) -> None:
+    """A LICENSE git ignores is on disk and absent from the push, so Platform would refuse it."""
+    _offer_customize(package)
+    if ignored:
+        (package.parent / ".gitignore").write_text("LICENSE\n")
+    _git(package.parent, "add", ".")
+    _git(package.parent, "commit", "-m", "offer copies")
+
+    result = runner.invoke(app, ["deploy", str(package), "--instance", "acme-staging"])
+
+    if ignored:
+        assert isinstance(result.exception, ValidationError)
+        assert "needs a LICENSE file" in result.exception.message
+        assert _git(bare, "for-each-ref") == ""
+    else:
+        assert result.exit_code == 0, result.output
+        assert _git(bare, "show", f"main:{NAME}/LICENSE").startswith("Copyright acme.")
+
+
+def test_a_first_deploy_needs_the_license_among_the_pushed_files(
+    api: requests_mock_module.Mocker,
+    bare: Path,
+    tmp_path: Path,
+    signed_in: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The repository a first deploy creates is what says whether git ignores the LICENSE."""
+    monkeypatch.setattr(git, "interactive", lambda: True)
+    directory = tmp_path / "fresh" / NAME
+    directory.mkdir(parents=True)
+    _offer_customize(directory)
+    (directory.parent / ".gitignore").write_text("LICENSE\n")
+
+    result = runner.invoke(
+        app, ["deploy", str(directory), "--instance", "acme-staging"], input="y\ny\n\n"
+    )
+
+    assert isinstance(result.exception, ValidationError)
+    assert "needs a LICENSE file" in result.exception.message
+    assert _git(bare, "for-each-ref") == ""
 
 
 def test_deploy_refuses_a_package_nested_deeper_in_a_repository(
